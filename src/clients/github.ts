@@ -35,6 +35,7 @@ export interface HealthCheckReport {
 		purposes?: string[];
 		errorKind?: string;
 		probeScope?: string;
+		probeAttempts?: number;
 		generationSupport?: string;
 		detail?: string;
 	}[];
@@ -46,10 +47,20 @@ export interface HealthCheckReport {
 		model?: string;
 		purposes?: string[];
 		probeScope?: string;
+		probeAttempts?: number;
 		generationSupport?: string;
 		detail?: string;
 	}[];
 	timestamp: string;
+}
+
+/**
+ * Render probe attempt counts for the issue table. Returns undefined so the
+ * surrounding `.filter(Boolean)` drops a missing count instead of turning the
+ * number 0 into an empty detail segment.
+ */
+function formatProbeAttempts(probeAttempts?: number): string | undefined {
+	return probeAttempts === undefined ? undefined : `attempts=${probeAttempts}`;
 }
 
 export class GitHubIssueClient {
@@ -181,6 +192,7 @@ export class GitHubIssueClient {
 				detail: [
 					c.errorKind,
 					c.probeScope,
+					formatProbeAttempts(c.probeAttempts),
 					c.generationSupport,
 					c.detail,
 					c.error,
@@ -196,7 +208,12 @@ export class GitHubIssueClient {
 					c.provider && c.model ? `${c.provider}/${c.model}` : "infrastructure",
 				purpose: c.purposes?.join("+") ?? "-",
 				detail:
-					[c.probeScope, c.generationSupport, c.detail]
+					[
+						c.probeScope,
+						formatProbeAttempts(c.probeAttempts),
+						c.generationSupport,
+						c.detail,
+					]
 						.filter(Boolean)
 						.join(" / ") || "-",
 			})),

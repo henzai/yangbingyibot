@@ -31,6 +31,55 @@ function createMockEnv(
 	} as Bindings & { METRICS: { writeDataPoint: Mock } };
 }
 
+/**
+ * KV mock that keeps marks in memory so consecutive health check runs observe
+ * each other's deduplication and flap-suppression keys.
+ */
+function createStatefulKV() {
+	const marks = new Map<string, number | undefined>();
+	const kv = {
+		get: vi.fn(async (key: string) => (marks.has(key) ? "1" : null)),
+		put: vi.fn(
+			async (key: string, _value: string, options?: KVNamespacePutOptions) => {
+				marks.set(key, options?.expirationTtl);
+			},
+		),
+	};
+	return { kv: kv as unknown as KVNamespace, marks, put: kv.put };
+}
+
+/** KV mock that behaves as if every transient incident already failed once. */
+function createPrePendingKV(): KVNamespace {
+	const marks = new Set<string>();
+	return {
+		get: vi.fn(async (key: string) =>
+			key.startsWith("health_pending:") || marks.has(key) ? "1" : null,
+		),
+		put: vi.fn(async (key: string) => {
+			marks.add(key);
+		}),
+	} as unknown as KVNamespace;
+}
+
+function mockGitHubApi() {
+	const fetchMock = vi.fn(
+		async (url: URL | RequestInfo, _init?: RequestInit) =>
+			String(url).includes("/search/issues")
+				? new Response(JSON.stringify({ total_count: 0 }), { status: 200 })
+				: new Response("{}", { status: 201 }),
+	);
+	globalThis.fetch = fetchMock as unknown as typeof fetch;
+	return fetchMock;
+}
+
+function createdIssueCount(
+	fetchMock: ReturnType<typeof mockGitHubApi>,
+): number {
+	return fetchMock.mock.calls.filter(
+		([url, init]) => String(url).endsWith("/issues") && init?.method === "POST",
+	).length;
+}
+
 const log = {
 	info: vi.fn(),
 	warn: vi.fn(),
@@ -300,6 +349,8 @@ describe("health check", () => {
 			LLM_SUMMARY_MODEL: "openai-summary",
 			OPENAI_API_KEY: "test-openai-key",
 			GITHUB_TOKEN: "github-token",
+			// Transport failures are transient, so reporting needs a second run.
+			sushanshan_bot: createPrePendingKV(),
 		});
 		const failure = (provider: string) =>
 			new ExternalServiceError({
@@ -343,6 +394,169 @@ describe("health check", () => {
 		expect(searchUrls[1]).toContain("openai:openai-summary:summary");
 		expect(searchUrls[1]).not.toContain("gemini-answer");
 	});
+	describe("transient failure flap suppression", () => {
+		function runWithKv(
+			kv: KVNamespace,
+			probe?: ILlmGateway["probe"],
+			envOverrides: Partial<Bindings> = {},
+		) {
+			const env = createMockEnv({
+				LLM_SUMMARY_ENABLED: "false",
+				GITHUB_TOKEN: "github-token",
+				sushanshan_bot: kv,
+				...envOverrides,
+			});
+			return runHealthCheck(
+				env,
+				log,
+				vi.fn(() => gateway("gemini", probe)),
+				{ probeSleep: noSleep },
+			);
+		}
+
+		const transientProbes = [
+			["a 5xx response", probeError("http", 500)],
+			["a 429 response", probeError("http", 429, 500)],
+			["a timeout", probeError("timeout")],
+			["a transport failure", probeError("transport")],
+		] as const;
+
+		it.each(transientProbes)(
+			"holds %s on the first failing run",
+			async (_, error) => {
+				const fetchMock = mockGitHubApi();
+				const { kv, marks } = createStatefulKV();
+
+				await runWithKv(kv, vi.fn().mockRejectedValue(error));
+
+				expect(createdIssueCount(fetchMock)).toBe(0);
+				const pendingKeys = [...marks.keys()].filter((key) =>
+					key.startsWith("health_pending:health_check:v2:"),
+				);
+				expect(pendingKeys).toHaveLength(1);
+				expect(marks.get(pendingKeys[0])).toBe(660);
+				expect(
+					[...marks.keys()].some((key) => key.startsWith("error_reported:")),
+				).toBe(false);
+			},
+		);
+
+		it.each(transientProbes)(
+			"reports %s on the second consecutive failing run",
+			async (_, error) => {
+				const fetchMock = mockGitHubApi();
+				const { kv } = createStatefulKV();
+				const probe = vi.fn().mockRejectedValue(error);
+
+				await runWithKv(kv, probe);
+				expect(createdIssueCount(fetchMock)).toBe(0);
+
+				await runWithKv(kv, probe);
+
+				expect(createdIssueCount(fetchMock)).toBe(1);
+			},
+		);
+
+		it("keeps the one-hour report deduplication after the hold", async () => {
+			const fetchMock = mockGitHubApi();
+			const { kv, marks } = createStatefulKV();
+			const probe = vi.fn().mockRejectedValue(probeError("http", 500));
+
+			await runWithKv(kv, probe);
+			await runWithKv(kv, probe);
+			await runWithKv(kv, probe);
+
+			expect(createdIssueCount(fetchMock)).toBe(1);
+			const reportedKeys = [...marks.keys()].filter((key) =>
+				key.startsWith("error_reported:health_check:v2:"),
+			);
+			expect(reportedKeys).toHaveLength(1);
+			expect(marks.get(reportedKeys[0])).toBe(3600);
+		});
+
+		it.each([
+			["authentication (401)", probeError("http", 401)],
+			["authentication (403)", probeError("http", 403)],
+			["a non-transient 4xx", probeError("http", 404)],
+		] as const)("reports %s immediately", async (_, error) => {
+			const fetchMock = mockGitHubApi();
+			const { kv, marks } = createStatefulKV();
+
+			await runWithKv(kv, vi.fn().mockRejectedValue(error));
+
+			expect(createdIssueCount(fetchMock)).toBe(1);
+			expect(
+				[...marks.keys()].some((key) => key.startsWith("health_pending:")),
+			).toBe(false);
+		});
+
+		it("reports an unavailable capability result immediately", async () => {
+			const fetchMock = mockGitHubApi();
+			const { kv } = createStatefulKV();
+
+			await runWithKv(
+				kv,
+				vi.fn().mockResolvedValue({
+					status: "unavailable",
+					scope: "model_metadata",
+					generationSupport: "unverified",
+					detail: "Selected model does not advertise generateContent support",
+				} satisfies LlmProbeResult),
+			);
+
+			expect(createdIssueCount(fetchMock)).toBe(1);
+		});
+
+		it("reports a missing probe implementation immediately", async () => {
+			const fetchMock = mockGitHubApi();
+			const { kv } = createStatefulKV();
+
+			await runWithKv(kv);
+
+			expect(createdIssueCount(fetchMock)).toBe(1);
+		});
+
+		it("reports an infrastructure failure without an errorKind immediately", async () => {
+			const fetchMock = mockGitHubApi();
+			const { kv } = createStatefulKV();
+
+			await runWithKv(kv, vi.fn().mockResolvedValue(available), {
+				GOOGLE_SERVICE_ACCOUNT: "invalid-json",
+			});
+
+			expect(createdIssueCount(fetchMock)).toBe(1);
+		});
+
+		it("reports a transient failure when the pending mark cannot be written", async () => {
+			const fetchMock = mockGitHubApi();
+			const kv = {
+				get: vi.fn().mockResolvedValue(null),
+				put: vi.fn().mockRejectedValue(new Error("KV write unavailable")),
+			} as unknown as KVNamespace;
+
+			await runWithKv(kv, vi.fn().mockRejectedValue(probeError("http", 500)));
+
+			expect(createdIssueCount(fetchMock)).toBe(1);
+		});
+
+		it("carries probeAttempts into the reported issue body", async () => {
+			const fetchMock = mockGitHubApi();
+			const { kv } = createStatefulKV();
+			const probe = vi.fn().mockRejectedValue(probeError("http", 500));
+
+			await runWithKv(kv, probe);
+			await runWithKv(kv, probe);
+
+			const post = fetchMock.mock.calls.find(
+				([url, init]) =>
+					String(url).endsWith("/issues") && init?.method === "POST",
+			);
+			expect(post).toBeDefined();
+			const body = JSON.parse(String(post?.[1]?.body)).body;
+			expect(body).toContain("upstream / model_metadata / attempts=2");
+		});
+	});
+
 	describe("probe retry", () => {
 		async function runWithProbe(probe: ILlmGateway["probe"]) {
 			const env = createMockEnv({
