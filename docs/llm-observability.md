@@ -41,6 +41,24 @@ longer than the delay are not retried. A provider without a safe non-generating 
 healthy. A summary-only target retains purpose `summary`, so its failure is
 distinguishable from answer unavailability.
 
+A failing run does not open an incident by itself. When every check in an
+incident failed with a transient kind (`timeout`, `transport`, or `upstream`),
+the first failing scheduled run only marks `health_pending:<fingerprint>` in KV
+with a 660-second TTL and opens no issue; the issue is created once a second
+consecutive run fails with the same fingerprint. Recovery needs no cleanup
+because the pending mark expires on its own. Kinds caused by configuration
+(`authentication`, other `4xx` as `capability`, an `unavailable` result, and
+`probe_unavailable`) and infrastructure failures without an `errorKind` (`kv`,
+`google_sa`) do not self-heal, so they are still reported on the first failing
+run. The trade-off is that detection of a sustained upstream outage is delayed
+by at most one cron interval (about five minutes). Suppression applies only to
+issue creation: Analytics Engine metrics, the failure log line, and the
+`allHealthy` return value are unchanged, so every run is still recorded.
+
+Issue bodies include `attempts=<n>` in the detail column, taken from the
+`probeAttempts` count also written to Analytics Engine. This distinguishes a
+probe that gave up after one call from one that failed on both attempts.
+
 Health incident fingerprints use `health_check:v2` and include status,
 provider, model, purpose, and failure kind. LLM targets are reported as separate
 incidents, preventing two providers from sharing a fingerprint. Infrastructure

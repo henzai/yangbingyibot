@@ -4,6 +4,7 @@ import {
 	createGitHubIssueClient,
 	type ErrorReport,
 	GitHubIssueClient,
+	type HealthCheckReport,
 } from "./github";
 
 describe("GitHubIssueClient", () => {
@@ -262,6 +263,86 @@ describe("GitHubIssueClient", () => {
 
 			await expect(promise).resolves.toBe(false);
 			expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	describe("createHealthCheckIssue", () => {
+		const healthReport = (
+			overrides: Partial<HealthCheckReport> = {},
+		): HealthCheckReport => ({
+			failedChecks: [
+				{
+					name: "llm:openai:gpt-6-luna:answer",
+					error: "llm retrieve model metadata failed (status 520)",
+					durationMs: 10,
+					status: "unhealthy",
+					provider: "openai",
+					model: "gpt-6-luna",
+					purposes: ["answer"],
+					errorKind: "upstream",
+					probeScope: "model_metadata",
+					probeAttempts: 2,
+				},
+			],
+			passedChecks: [
+				{
+					name: "llm:gemini:gemini-3.5-flash-lite:summary",
+					durationMs: 120,
+					status: "healthy",
+					provider: "gemini",
+					model: "gemini-3.5-flash-lite",
+					purposes: ["summary"],
+					probeScope: "model_metadata",
+					probeAttempts: 1,
+					generationSupport: "supported",
+				},
+			],
+			timestamp: "2026-12-06T00:55:26.260Z",
+			...overrides,
+		});
+
+		async function postHealthCheckIssue(report: HealthCheckReport) {
+			const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 201 });
+			globalThis.fetch = mockFetch;
+			const client = new GitHubIssueClient("test-token");
+
+			await client.createHealthCheckIssue(report, "health_check:v2:test");
+
+			expect(mockFetch).toHaveBeenCalledTimes(1);
+			return JSON.parse(mockFetch.mock.calls[0][1].body).body as string;
+		}
+
+		it("reports probe attempts for failed and passed checks", async () => {
+			const body = await postHealthCheckIssue(healthReport());
+
+			expect(body).toContain(
+				"upstream / model_metadata / attempts=2 / llm retrieve model metadata failed (status 520)",
+			);
+			expect(body).toContain("model_metadata / attempts=1 / supported");
+		});
+
+		it("keeps a zero attempt count instead of dropping it", async () => {
+			const report = healthReport();
+			const body = await postHealthCheckIssue({
+				...report,
+				failedChecks: [{ ...report.failedChecks[0], probeAttempts: 0 }],
+			});
+
+			expect(body).toContain("upstream / model_metadata / attempts=0 /");
+		});
+
+		it("omits the attempts segment when no probe ran", async () => {
+			const body = await postHealthCheckIssue({
+				failedChecks: [{ name: "kv", error: "KV unavailable", durationMs: 5 }],
+				passedChecks: [{ name: "google_sa", durationMs: 0 }],
+				timestamp: "2026-12-06T00:55:26.260Z",
+			});
+
+			expect(body).not.toContain("attempts=");
+			expect(body).toContain(
+				"| ❌ 異常 | infrastructure | - | 5ms | KV unavailable |",
+			);
+			expect(body).toContain("| ✅ 正常 | infrastructure | - | 0ms | - |");
 		});
 	});
 
