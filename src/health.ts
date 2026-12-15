@@ -12,7 +12,10 @@ import type { Bindings } from "./contracts";
 import { createLlmGateway } from "./llm/factory";
 import type { LlmRoutingConfig, LlmSelection } from "./llm/providerCatalog";
 import type { ILlmGateway } from "./llm/types";
-import { createDeduplicationStore } from "./repositories/deduplicationStore";
+import {
+	createDeduplicationStore,
+	type DeduplicationStore,
+} from "./repositories/deduplicationStore";
 import {
 	ExternalServiceError,
 	getErrorMessage,
@@ -52,6 +55,13 @@ export type HealthCheckResult = {
 };
 
 const ERROR_REPORTED_TTL_SECONDS = 60 * 60; // 1 hour
+/** Two cron intervals (5 minutes each) plus slack for scheduler jitter. */
+const TRANSIENT_PENDING_TTL_SECONDS = 660;
+const TRANSIENT_ERROR_KINDS: ReadonlySet<CheckResult["errorKind"]> = new Set([
+	"timeout",
+	"transport",
+	"upstream",
+]);
 const LLM_PROBE_TIMEOUT_MS = 5_000;
 const LLM_PROBE_RETRY = {
 	maxAttempts: 2,
@@ -275,6 +285,40 @@ function checkConfiguredLlms(
 	});
 }
 
+/**
+ * Upstream blips recover on their own, so a single failed run is not an
+ * incident. Kinds caused by configuration (`authentication`, `capability`,
+ * `probe_unavailable`) and infrastructure failures without an `errorKind`
+ * never self-heal, so they stay immediately reportable.
+ */
+function isTransientIncident(checks: CheckResult[]): boolean {
+	return checks.every((check) => TRANSIENT_ERROR_KINDS.has(check.errorKind));
+}
+
+/**
+ * Hold a transient incident until a second consecutive run fails. A KV failure
+ * reports the incident instead of holding it, so a real outage is never
+ * silently dropped.
+ */
+async function holdTransientIncident(
+	deduplicationStore: DeduplicationStore,
+	fingerprint: string,
+	log: Logger,
+): Promise<boolean> {
+	const pendingKey = `health_pending:${fingerprint}`;
+	try {
+		if (await deduplicationStore.isMarked(pendingKey)) return false;
+		await deduplicationStore.mark(pendingKey, TRANSIENT_PENDING_TTL_SECONDS);
+		return true;
+	} catch (error) {
+		log.warn(
+			"Failed to track a transient health check failure, reporting it now",
+			{ fingerprint, ...getExternalErrorLogContext(error) },
+		);
+		return false;
+	}
+}
+
 async function reportHealthCheckToGitHub(
 	env: Bindings,
 	failedChecks: CheckResult[],
@@ -322,6 +366,19 @@ async function reportHealthCheckToGitHub(
 			const kvKey = `error_reported:${fingerprint}`;
 
 			try {
+				if (
+					isTransientIncident(incidentChecks) &&
+					(await holdTransientIncident(deduplicationStore, fingerprint, log))
+				) {
+					log.info(
+						"Transient health check failure held for one more scheduled run",
+						{
+							fingerprint,
+							errorKinds: incidentChecks.map((check) => check.errorKind),
+						},
+					);
+					continue;
+				}
 				if (await deduplicationStore.isMarked(kvKey)) {
 					log.debug("Health check already reported (KV cache hit)", {
 						fingerprint,
@@ -347,6 +404,7 @@ async function reportHealthCheckToGitHub(
 						purposes: check.purposes,
 						errorKind: check.errorKind,
 						probeScope: check.probeScope,
+						probeAttempts: check.probeAttempts,
 						generationSupport: check.generationSupport,
 						detail: check.detail,
 					})),
@@ -358,6 +416,7 @@ async function reportHealthCheckToGitHub(
 						model: check.model,
 						purposes: check.purposes,
 						probeScope: check.probeScope,
+						probeAttempts: check.probeAttempts,
 						generationSupport: check.generationSupport,
 						detail: check.detail,
 					})),
