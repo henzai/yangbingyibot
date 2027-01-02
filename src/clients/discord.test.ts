@@ -26,7 +26,10 @@ describe("DiscordWebhookClient", () => {
 				"https://discord.com/api/v10/webhooks/app-id/test-token/messages/@original",
 				{
 					method: "PATCH",
-					body: JSON.stringify({ content: "hello" }),
+					body: JSON.stringify({
+						content: "hello",
+						allowed_mentions: { parse: [] },
+					}),
 					headers: { "Content-Type": "application/json" },
 				},
 			);
@@ -104,7 +107,10 @@ describe("DiscordWebhookClient", () => {
 				"https://discord.com/api/v10/webhooks/app-id/test-token",
 				{
 					method: "POST",
-					body: JSON.stringify({ content: "hello world" }),
+					body: JSON.stringify({
+						content: "hello world",
+						allowed_mentions: { parse: [] },
+					}),
 					headers: { "Content-Type": "application/json" },
 				},
 			);
@@ -173,7 +179,10 @@ describe("DiscordWebhookClient", () => {
 				"https://discord.com/api/v10/webhooks/app-id/test-token",
 				{
 					method: "POST",
-					body: JSON.stringify(message),
+					body: JSON.stringify({
+						...message,
+						allowed_mentions: { parse: [] },
+					}),
 					headers: { "Content-Type": "application/json" },
 				},
 			);

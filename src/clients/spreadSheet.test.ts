@@ -6,8 +6,7 @@ const mockGetGoogleAuthToken = vi.fn();
 const mockLoadInfo = vi.fn();
 const mockLoadHeaderRow = vi.fn();
 const mockDownloadAsCSV = vi.fn();
-const mockLoadCells = vi.fn();
-const mockGetCellByA1 = vi.fn();
+const mockGetCellsInRange = vi.fn();
 
 // vitest 4 は `new` 呼び出し時に実装を Reflect.construct するため、
 // コンストラクタとして使うモックの実装はアロー関数にできない（class 式で代用）
@@ -28,6 +27,7 @@ vi.mock("google-spreadsheet", () => ({
 	),
 }));
 
+import GoogleAuth from "cloudflare-workers-and-google-oauth";
 import { GoogleSpreadsheet } from "google-spreadsheet";
 import { getSheetData } from "./spreadSheet";
 
@@ -72,13 +72,15 @@ function setupSheets(options?: {
 
 	if (hasDescSheet) {
 		sheetsByTitle[descriptionSheetName] = {
-			loadCells: mockLoadCells,
-			getCellByA1: mockGetCellByA1,
+			getCellsInRange: mockGetCellsInRange,
 		};
 	}
 
 	mockDownloadAsCSV.mockResolvedValue(new TextEncoder().encode(csvContent));
-	mockGetCellByA1.mockReturnValue({ value: descValue });
+	// The Sheets API omits values for an empty range.
+	mockGetCellsInRange.mockResolvedValue(
+		descValue === null ? undefined : [[descValue]],
+	);
 
 	const sheets = sheetsByTitle;
 	// biome-ignore lint/suspicious/noExplicitAny: overriding mock property
@@ -96,7 +98,6 @@ describe("spreadSheet", () => {
 		mockGetGoogleAuthToken.mockResolvedValue("mock-token");
 		mockLoadInfo.mockResolvedValue(undefined);
 		mockLoadHeaderRow.mockResolvedValue(undefined);
-		mockLoadCells.mockResolvedValue(undefined);
 	});
 
 	afterEach(() => {
@@ -116,6 +117,17 @@ describe("spreadSheet", () => {
 			});
 		});
 
+		it("requests read-only access and reads only the description cell", async () => {
+			setupSheets();
+
+			await getSheetData(validServiceAccount, mockLogger);
+
+			expect(GoogleAuth).toHaveBeenCalledWith(expect.anything(), [
+				"https://www.googleapis.com/auth/spreadsheets.readonly",
+			]);
+			expect(mockGetCellsInRange).toHaveBeenCalledWith("A1");
+		});
+
 		it("returns empty description when description sheet is missing", async () => {
 			setupSheets({ hasDescSheet: false });
 
@@ -127,7 +139,7 @@ describe("spreadSheet", () => {
 			);
 		});
 
-		it("returns empty description when cell value is null", async () => {
+		it("returns empty description when the cell is empty", async () => {
 			setupSheets({ descValue: null });
 
 			const result = await getSheetData(validServiceAccount, mockLogger);

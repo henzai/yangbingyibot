@@ -1,22 +1,29 @@
 name: Test Guard
 
-# pull_request_target runs this workflow and the guard from main, so a pull
-# request cannot change its own judge. Never check out or run the pull request's
-# code here; the guard only reads its Git objects.
+# Both events run this workflow and the guard from main, so a pull request
+# cannot change its own judge. Never check out or run the pull request's code
+# here; the guard only reads its Git objects. The result is a commit status.
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, labeled, unlabeled]
+  workflow_run:
+    workflows: ["CI"]
+    types: [requested]
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: read
-  pull-requests: write
-
-env:
-  LABEL: test-change-approved
+  pull-requests: read
+  statuses: write
 
 jobs:
-  test-guard:
+  evaluate:
+    if: >
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      github.event.comment.user.login == github.repository_owner &&
+      startsWith(github.event.comment.body, '/approve-test-change '))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -27,30 +34,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-      - name: Withdraw approval after new commits
-        if: github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, env.LABEL)
+      - name: Evaluate and report
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-        run: gh pr edit "$NUMBER" --remove-label "$LABEL"
-      - name: Detect weakened tests
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          git fetch --quiet origin "refs/pull/$NUMBER/head"
-          status=0
-          node tools/test-guard/guard.ts HEAD "$HEAD_SHA" > "$RUNNER_TEMP/report.md" || status=$?
-          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/report.md"
-          [ "$status" -ne 0 ] || exit 0
-          # Only a reported weakening can be approved, not a guard failure.
-          if [ "$status" -eq 2 ] && gh pr view "$NUMBER" --json labels --jq '.labels[].name' | grep -qxF "$LABEL"; then
-            echo "承認済み（$LABEL ラベル）" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          echo "::error::テストを弱める可能性があります。内容を確認し、問題なければ $LABEL ラベルを付けてください。"
-          exit 1
+          NUMBER: ${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: tools/test-guard/report.sh
