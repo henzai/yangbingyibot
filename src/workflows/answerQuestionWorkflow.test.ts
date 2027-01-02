@@ -1830,3 +1830,136 @@ describe("request latency breakdown", () => {
 		]);
 	});
 });
+
+describe("step failures and retry settings", () => {
+	const answer = {
+		response: "answer",
+		updatedHistory: [],
+		usage: null,
+		thinkingSummaryUsage: null,
+		thinkingSummaryCallCount: 0,
+		thinkingSummarySuccessCount: 0,
+		thinkingSummaryDurationMs: 0,
+		editCount: 1,
+		chunkCount: 1,
+		deliveryStatus: "success",
+		failedChunks: [],
+		retryCount: 0,
+		deliveryDurationMs: 1,
+	};
+
+	async function runWithFailure(failingStep?: string) {
+		vi.clearAllMocks();
+		mockDeduplicationStore.isMarked.mockResolvedValue(false);
+		mockGitHubInstance.generateFingerprint.mockReset();
+		mockGitHubInstance.generateFingerprint.mockReturnValue("fingerprint");
+		mockGitHubInstance.isDuplicate.mockResolvedValue(false);
+		mockDiscordInstance.postMessage.mockResolvedValue(undefined);
+		const results: Record<string, unknown> = {
+			getSheetData: {
+				sheetInfo: "knowledge",
+				description: "description",
+				fromCache: true,
+			},
+			getHistory: { history: [] },
+			streamGeminiAndEditDiscord: answer,
+			saveHistory: { success: true },
+		};
+		const execute = vi.fn(
+			async (
+				name: string,
+				_config: unknown,
+				callback: () => Promise<unknown>,
+			) => {
+				if (name === failingStep) throw new Error(`${name} failed`);
+				return name in results ? results[name] : callback();
+			},
+		);
+		const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			await AnswerQuestionWorkflow.prototype.run.call(
+				{ env: mockEnv } as unknown as AnswerQuestionWorkflow,
+				{
+					instanceId: "workflow-id",
+					payload: {
+						token: "token",
+						message: "question",
+						requestId: "request-id",
+						conversationKey: "conversation",
+					},
+				} as WorkflowEvent<WorkflowParams>,
+				{ do: execute } as unknown as WorkflowStep,
+			);
+			const logs = consoleLog.mock.calls.map(([line]) =>
+				JSON.parse(String(line)),
+			);
+			return { execute, logs };
+		} finally {
+			consoleLog.mockRestore();
+		}
+	}
+
+	it.each([
+		["getSheetData", 0],
+		["getHistory", 1],
+		["streamGeminiAndEditDiscord", 2],
+		["saveHistory", 3],
+	])("reports %s as the failed step", async (failingStep, stepCount) => {
+		const { execute, logs } = await runWithFailure(failingStep);
+
+		expect(mockGitHubInstance.createIssue).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				step: failingStep,
+				stepCount,
+				errorMessage: `${failingStep} failed`,
+			}),
+			"fingerprint",
+		);
+		expect(
+			logs.find((entry) => entry.message === "Workflow error")?.context.step,
+		).toBe(failingStep);
+		expect(execute.mock.calls.at(-1)?.[0]).toBe("sendErrorResponse");
+		expect(mockDiscordInstance.postMessage).toHaveBeenCalledOnce();
+	});
+
+	it("reports nothing when every step succeeds", async () => {
+		const { logs } = await runWithFailure();
+
+		expect(mockGitHubInstance.createIssue).not.toHaveBeenCalled();
+		expect(logs.some((entry) => entry.message === "Workflow error")).toBe(
+			false,
+		);
+	});
+
+	it("sets retry and timeout explicitly on every step", async () => {
+		const configs: Record<string, unknown> = {};
+		// Only a failed run reaches sendErrorResponse.
+		for (const failingStep of [undefined, "getSheetData"]) {
+			const { execute } = await runWithFailure(failingStep);
+			for (const [name, config] of execute.mock.calls) configs[name] = config;
+		}
+
+		expect(configs).toEqual({
+			getSheetData: {
+				retries: { limit: 1, delay: "2 seconds", backoff: "constant" },
+				timeout: "60 seconds",
+			},
+			getHistory: {
+				retries: { limit: 1, delay: "1 second", backoff: "constant" },
+				timeout: "30 seconds",
+			},
+			streamGeminiAndEditDiscord: {
+				retries: { limit: 0, delay: "1 second", backoff: "exponential" },
+				timeout: "120 seconds",
+			},
+			saveHistory: {
+				retries: { limit: 1, delay: "1 second", backoff: "constant" },
+				timeout: "30 seconds",
+			},
+			sendErrorResponse: {
+				retries: { limit: 1, delay: "1 second", backoff: "constant" },
+				timeout: "60 seconds",
+			},
+		});
+	});
+});
