@@ -6,6 +6,11 @@
 	"automergeStrategy": "squash",
 	"packageRules": [
 		{
+			"description": "Wait before adopting npm releases so compromised versions can be reported and removed",
+			"matchDatasources": ["npm"],
+			"minimumReleaseAge": "3 days"
+		},
+		{
 			"description": "Keep the Cloudflare and Vitest toolchain compatible",
 			"groupName": "Cloudflare and Vitest toolchain",
 			"groupSlug": "cloudflare-vitest",
