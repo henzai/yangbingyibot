@@ -1,3 +1,4 @@
+import type { ChannelMessage } from "../discord/channelLog";
 import {
 	externalServiceErrorFromResponse,
 	normalizeExternalServiceError,
@@ -8,6 +9,10 @@ const DISCORD_API_BASE = "https://discord.com/api/v10";
 // Messages echo the question and LLM output, so they must never ping anyone.
 // Discord applies its defaults to any request that omits this, edits included.
 const NO_MENTIONS = { allowed_mentions: { parse: [] } };
+
+// The most that Discord returns in one request.
+const CHANNEL_MESSAGE_LIMIT = 100;
+const CHANNEL_READ_TIMEOUT_MS = 3_000;
 
 export interface DiscordMediaGalleryItem {
 	media: { url: string };
@@ -108,6 +113,46 @@ export class DiscordWebhookClient {
 				userMessage: "Discordへのメッセージ送信に失敗しました。",
 			});
 		}
+	}
+}
+
+/**
+ * Read the latest messages of a channel, newest first. Requires the bot to be
+ * able to view the channel and read its message history. Single attempt with a
+ * short timeout, because the answer waits for it. Throws on failure.
+ */
+export async function fetchChannelMessages(
+	botToken: string,
+	channelId: string,
+): Promise<ChannelMessage[]> {
+	const operation = "read channel messages";
+	const userMessage = "チャンネルの会話を読み取れませんでした。";
+	try {
+		const res = await fetch(
+			`${DISCORD_API_BASE}/channels/${channelId}/messages?limit=${CHANNEL_MESSAGE_LIMIT}`,
+			{
+				headers: {
+					Authorization: `Bot ${botToken}`,
+					"User-Agent": "DiscordBot (https://workers.cloudflare.com, 1.0)",
+				},
+				signal: AbortSignal.timeout(CHANNEL_READ_TIMEOUT_MS),
+			},
+		);
+		if (!res.ok) {
+			throw externalServiceErrorFromResponse(
+				"discord",
+				operation,
+				res,
+				userMessage,
+			);
+		}
+		return await res.json<ChannelMessage[]>();
+	} catch (error) {
+		throw normalizeExternalServiceError(error, {
+			service: "discord",
+			operation,
+			userMessage,
+		});
 	}
 }
 

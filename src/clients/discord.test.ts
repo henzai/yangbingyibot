@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExternalServiceError } from "../utils/errors";
-import { createDiscordWebhookClient, DiscordWebhookClient } from "./discord";
+import {
+	createDiscordWebhookClient,
+	DiscordWebhookClient,
+	fetchChannelMessages,
+} from "./discord";
 
 describe("DiscordWebhookClient", () => {
 	const originalFetch = globalThis.fetch;
@@ -205,6 +209,49 @@ describe("DiscordWebhookClient", () => {
 				status: 400,
 				retryable: false,
 			});
+		});
+	});
+
+	describe("fetchChannelMessages", () => {
+		it("reads the latest 100 messages with the bot token", async () => {
+			const messages = [{ id: "1", content: "hello" }];
+			const mockFetch = vi.fn().mockResolvedValue(Response.json(messages));
+			globalThis.fetch = mockFetch;
+
+			expect(await fetchChannelMessages("bot-token", "2002")).toEqual(messages);
+			expect(mockFetch).toHaveBeenCalledExactlyOnceWith(
+				"https://discord.com/api/v10/channels/2002/messages?limit=100",
+				{
+					headers: {
+						Authorization: "Bot bot-token",
+						"User-Agent": expect.stringMatching(/^DiscordBot \(/),
+					},
+					signal: expect.any(AbortSignal),
+				},
+			);
+		});
+
+		it.each([
+			[
+				"a rejected request",
+				() => new Response("secret", { status: 403 }),
+				403,
+			],
+			["an invalid body", () => new Response("secret body"), undefined],
+		])("throws a typed error on %s", async (_name, respond, status) => {
+			globalThis.fetch = vi.fn().mockResolvedValue(respond());
+
+			const error = await fetchChannelMessages("bot-token", "2002").catch(
+				(caught) => caught,
+			);
+
+			expect(error).toBeInstanceOf(ExternalServiceError);
+			expect(error).toMatchObject({
+				service: "discord",
+				operation: "read channel messages",
+				status,
+			});
+			expect(error.message).not.toMatch(/secret|bot-token/);
 		});
 	});
 

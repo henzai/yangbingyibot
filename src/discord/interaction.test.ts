@@ -55,6 +55,7 @@ describe("Discord interaction parsing", () => {
 			token: "interaction-token",
 			question: "質問です",
 			includeFacePhotos: false,
+			resetConversation: false,
 			conversationKey: expect.stringMatching(/^[0-9a-f]{64}$/),
 		});
 		expect(JSON.stringify(parsed)).not.toContain("user-1");
@@ -82,6 +83,53 @@ describe("Discord interaction parsing", () => {
 				includeFacePhotos: false,
 			});
 		}
+	});
+
+	it("reads the reset option only when it is an explicit boolean true", async () => {
+		for (const [value, expected] of [
+			[true, true],
+			[false, false],
+			["true", false],
+		]) {
+			const interaction = guildInteraction();
+			interaction.data.options.push({
+				name: "reset",
+				type: 5,
+				value,
+			} as never);
+			await expect(parseDiscordAskCommand(interaction)).resolves.toMatchObject({
+				resetConversation: expected,
+				includeFacePhotos: false,
+			});
+		}
+	});
+
+	it("locates the channel for server questions without exposing the user", async () => {
+		const ids = { id: "1001", channel_id: "2002" };
+		const guild = await parseDiscordAskCommand({
+			...guildInteraction(),
+			...ids,
+		});
+		expect(guild.channel).toEqual({
+			channelId: "2002",
+			interactionId: "1001",
+		});
+		expect(JSON.stringify(guild)).not.toContain("user-1");
+
+		const dm = await parseDiscordAskCommand({ ...dmInteraction(), ...ids });
+		expect(dm).not.toHaveProperty("channel");
+	});
+
+	it.each([
+		["interaction", { id: undefined, channel_id: "2002" }],
+		["interaction", { id: "../1", channel_id: "2002" }],
+		["channel", { id: "1001", channel_id: "2002/../3" }],
+	])("does not locate a channel from an invalid %s ID", async (_name, ids) => {
+		const parsed = await parseDiscordAskCommand({
+			...guildInteraction(),
+			...ids,
+		});
+		expect(parsed).not.toHaveProperty("channel");
 	});
 
 	it("parses a DM command using the top-level user", async () => {
@@ -157,7 +205,7 @@ describe("conversation keys", () => {
 		);
 	});
 
-	it("changes when the user or channel changes", async () => {
+	it("is shared by everyone in a server channel but not across channels", async () => {
 		const baseline = await createConversationKey({
 			guildId: "guild-1",
 			channelId: "channel-1",
@@ -174,8 +222,24 @@ describe("conversation keys", () => {
 			userId: "user-1",
 		});
 
-		expect(otherUser).not.toBe(baseline);
+		const otherGuild = await createConversationKey({
+			guildId: "guild-2",
+			channelId: "channel-1",
+			userId: "user-1",
+		});
+
+		expect(otherUser).toBe(baseline);
 		expect(otherChannel).not.toBe(baseline);
+		expect(otherGuild).not.toBe(baseline);
+	});
+
+	it("separates DMs by user and channel", async () => {
+		const key = (channelId: string, userId: string) =>
+			createConversationKey({ channelId, userId });
+		const baseline = await key("channel-1", "user-1");
+
+		expect(await key("channel-1", "user-2")).not.toBe(baseline);
+		expect(await key("channel-2", "user-1")).not.toBe(baseline);
 	});
 
 	it("uses a distinct namespace for DM conversations", async () => {

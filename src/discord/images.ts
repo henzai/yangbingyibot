@@ -93,6 +93,15 @@ export function extractImages(text: string): {
 	};
 }
 
+/** Replace Markdown images with their names, for text kept as history. */
+export function replaceImagesWithNames(text: string): string {
+	return text.replace(
+		MARKDOWN_IMAGE_PATTERN,
+		(match, alt: string) =>
+			`[写真: ${alt.trim() || "名前なし"}]${/[ \t]*$/.exec(match)?.[0] ?? ""}`,
+	);
+}
+
 /** Wrap URLs in <> so Discord does not render a link preview for each. */
 export function suppressLinkEmbeds(text: string): string {
 	return text.replace(URL_PATTERN, (match, offset: number) => {

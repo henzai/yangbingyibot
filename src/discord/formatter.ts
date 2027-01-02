@@ -17,6 +17,27 @@ export function formatError(question: string, errorMessage: string): string {
 	return `> ${question}\n:rotating_light: エラーが発生しました: ${errorMessage}`;
 }
 
+const RESET_MARK = "🔄";
+
+/**
+ * Mark a question that starts a new topic. The mark stays in the channel, so
+ * later questions can tell where the topic began.
+ */
+export function markReset(question: string): string {
+	return `${RESET_MARK} ${question}`;
+}
+
+export function isResetAnswer(content: string): boolean {
+	return content.startsWith(`> ${RESET_MARK} `);
+}
+
+/** Progress and error messages, which hold no answer. */
+export function isUnfinishedAnswer(content: string): boolean {
+	return /\n(?::thought_balloon: |💭 |(?::rotating_light:|🚨) エラーが発生しました)[^\n]*$/u.test(
+		content,
+	);
+}
+
 function safeCodePointBoundary(content: string, end: number): number {
 	if (end <= 0 || end >= content.length) {
 		return end;

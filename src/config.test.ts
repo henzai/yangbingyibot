@@ -34,7 +34,7 @@ describe("loadConfig", () => {
 			},
 			spreadsheet: DEFAULT_RUNTIME_CONFIG.spreadsheet,
 			githubRepository: DEFAULT_RUNTIME_CONFIG.githubRepository,
-			historyTtlSeconds: 300,
+			historyTtlSeconds: 10_800,
 		});
 	});
 

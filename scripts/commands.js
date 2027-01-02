@@ -21,6 +21,15 @@ const WEN_COMMAND = {
 			description_localizations: { ja: "回答に人物の顔写真を付ける" },
 			required: false,
 		},
+		{
+			type: 5,
+			name: "reset",
+			description: "Start a new topic and ignore the conversation so far",
+			description_localizations: {
+				ja: "ここまでの会話を使わず、新しい話題として聞く",
+			},
+			required: false,
+		},
 	],
 };
 

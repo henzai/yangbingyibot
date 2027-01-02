@@ -4,11 +4,34 @@ import {
 	formatAnswer,
 	formatError,
 	formatThinking,
+	isResetAnswer,
+	isUnfinishedAnswer,
+	markReset,
 	normalizeDiscordText,
 	splitContent,
 } from "./formatter";
 
 describe("Discord formatter", () => {
+	it("recognizes an answer that started a new topic", () => {
+		expect(isResetAnswer(formatAnswer(markReset("question"), "answer"))).toBe(
+			true,
+		);
+		expect(isResetAnswer(formatAnswer("question", "🔄 answer"))).toBe(false);
+	});
+
+	it("tells progress and errors from answers", () => {
+		expect(isUnfinishedAnswer(formatThinking("question", "summary"))).toBe(
+			true,
+		);
+		expect(isUnfinishedAnswer(formatError("question", "failure"))).toBe(true);
+		expect(isUnfinishedAnswer("> question\n💭 summary")).toBe(true);
+		expect(isUnfinishedAnswer(formatAnswer("question", "answer"))).toBe(false);
+		expect(
+			isUnfinishedAnswer(formatAnswer("question", "💭 idea\nmore text")),
+		).toBe(false);
+		expect(isUnfinishedAnswer("")).toBe(false);
+	});
+
 	it("formats answer, thinking, and error content", () => {
 		expect(formatAnswer("question", "answer")).toBe("> question\nanswer");
 		expect(formatThinking("question", "summary")).toBe(

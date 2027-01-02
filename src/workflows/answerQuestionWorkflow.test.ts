@@ -77,6 +77,7 @@ const mockDiscordInstance = {
 
 vi.mock("../clients/discord", () => ({
 	createDiscordWebhookClient: vi.fn(() => mockDiscordInstance),
+	fetchChannelMessages: vi.fn(),
 }));
 
 const mockGitHubInstance = {
@@ -93,6 +94,7 @@ vi.mock("../clients/spreadSheet", () => ({
 	getSheetData: vi.fn(),
 }));
 
+import { fetchChannelMessages } from "../clients/discord";
 import { getSheetData } from "../clients/spreadSheet";
 import { createLlmGateway } from "../llm/factory";
 import { createThinkingSummarizer } from "../llm/thinkingSummarizer";
@@ -567,7 +569,7 @@ describe("AnswerQuestionWorkflow Steps", () => {
 		);
 		it("streams typed events, edits Discord, and returns history and usage", async () => {
 			const updatedHistory: HistoryEntry[] = [
-				{ role: "user", text: "質問: test message" },
+				{ role: "user", text: "質問: user question" },
 				{ role: "assistant", text: "full response" },
 			];
 			mockStream([
@@ -741,7 +743,13 @@ describe("AnswerQuestionWorkflow Steps", () => {
 						.invocationCallOrder[0] as number,
 				);
 				expect(result.response).toBe(response);
-				expect(result.updatedHistory.at(-1)?.text).toBe(response);
+				expect(result.updatedHistory.at(-1)?.text).toBe(
+					[
+						"Team NII メンバー",
+						`- [写真: 胡晓慧] [胡晓慧さん](${page(1)})`,
+						`- [写真: 潘瑛琪] [潘瑛琪さん](${page(2)})`,
+					].join("\n"),
+				);
 			});
 
 			it("posts a single image as a gallery too", async () => {
@@ -1718,7 +1726,151 @@ describe("face photo option", () => {
 		}
 		expect(mockHistoryRepository.save).toHaveBeenCalledWith(
 			"conversation",
-			expect.arrayContaining([{ role: "user", text: userText }]),
+			expect.arrayContaining([{ role: "user", text: "質問: question" }]),
+		);
+	});
+});
+
+describe("channel conversation", () => {
+	const askedAt = BigInt(Date.now() - 1_420_070_400_000) << 22n;
+	const minute = BigInt(60_000) << 22n;
+	const channel = { channelId: "2002", interactionId: String(askedAt) };
+	const storedHistory = [
+		{ role: "user", text: "質問: stored question" },
+		{ role: "assistant", text: "stored answer" },
+	];
+	const chat = [
+		{
+			id: String(askedAt - minute),
+			type: 0,
+			content: "この曲のセンター気になる",
+			author: { id: "111", username: "friend" },
+		},
+	];
+
+	async function runQuestion(payload: Partial<WorkflowParams>, fail = false) {
+		vi.clearAllMocks();
+		mockDeduplicationStore.isMarked.mockResolvedValue(true);
+		mockHistoryRepository.get.mockResolvedValue(storedHistory);
+		mockHistoryRepository.save.mockResolvedValue(undefined);
+		mockDiscordInstance.editOriginalMessage.mockResolvedValue(undefined);
+		mockDiscordInstance.postMessage.mockResolvedValue(undefined);
+		mockLlmGateway.generateStream.mockImplementation(async function* () {
+			if (fail) throw new Error("LLM failed");
+			yield { type: "text", delta: "answer" };
+			yield { type: "finish", finish: { reason: "stop" } };
+		});
+		const outputs: Record<string, unknown> = {};
+		const execute = vi.fn(async (name: string, ...args: unknown[]) => {
+			outputs[name] =
+				name === "getSheetData"
+					? { sheetInfo: "knowledge", description: "policy", fromCache: true }
+					: await (args.at(-1) as () => Promise<unknown>)();
+			return outputs[name];
+		});
+		const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			await AnswerQuestionWorkflow.prototype.run.call(
+				{ env: mockEnv } as unknown as AnswerQuestionWorkflow,
+				{
+					instanceId: "workflow-id",
+					payload: {
+						token: "token",
+						message: "それ誰？",
+						requestId: "request-id",
+						conversationKey: "conversation",
+						...payload,
+					},
+				} as WorkflowEvent<WorkflowParams>,
+				{ do: execute } as unknown as WorkflowStep,
+			);
+			const request = mockLlmGateway.generateStream.mock
+				.calls[0]?.[0] as LlmRequest;
+			return {
+				messages: request.prompt.messages,
+				outputs: JSON.stringify(outputs),
+				logs: JSON.stringify(consoleLog.mock.calls),
+			};
+		} finally {
+			consoleLog.mockRestore();
+		}
+	}
+
+	it("answers from the channel without storing or logging people's chat", async () => {
+		vi.mocked(fetchChannelMessages).mockResolvedValue(chat as never);
+
+		const { messages, outputs, logs } = await runQuestion({ channel });
+
+		expect(fetchChannelMessages).toHaveBeenCalledExactlyOnceWith(
+			"test-token",
+			"2002",
+		);
+		expect(messages).toHaveLength(1);
+		expect(messages[0].text).toContain("[1分前] A: この曲のセンター気になる");
+		expect(messages[0].text).toMatch(/質問: それ誰？$/);
+		expect(outputs).not.toContain("センター");
+		expect(logs).not.toContain("センター");
+		expect(JSON.stringify(mockHistoryRepository.save.mock.calls)).not.toContain(
+			"センター",
+		);
+		expect(mockHistoryRepository.save).toHaveBeenCalledWith("conversation", [
+			...storedHistory,
+			{ role: "user", text: "質問: それ誰？" },
+			{ role: "assistant", text: "answer" },
+		]);
+	});
+
+	it.each([
+		["the request fails", () => Promise.reject(new Error("forbidden"))],
+		["no message is readable", () => Promise.resolve([])],
+		["a message is malformed", () => Promise.resolve([{ id: "x" }])],
+	])("uses stored history when %s", async (_name, respond) => {
+		vi.mocked(fetchChannelMessages).mockImplementation(
+			respond as unknown as typeof fetchChannelMessages,
+		);
+
+		const { messages } = await runQuestion({ channel });
+
+		expect(messages).toEqual([
+			...storedHistory,
+			{ role: "user", text: "質問: それ誰？" },
+		]);
+		expect(mockDiscordInstance.editOriginalMessage).toHaveBeenLastCalledWith(
+			"> それ誰？\nanswer",
+		);
+	});
+
+	it("uses only stored history in DMs", async () => {
+		const { messages } = await runQuestion({});
+
+		expect(fetchChannelMessages).not.toHaveBeenCalled();
+		expect(messages).toHaveLength(3);
+	});
+
+	it("starts over and marks the answer on reset", async () => {
+		const { messages } = await runQuestion({
+			channel,
+			resetConversation: true,
+		});
+
+		expect(fetchChannelMessages).not.toHaveBeenCalled();
+		expect(mockHistoryRepository.get).not.toHaveBeenCalled();
+		expect(messages).toEqual([{ role: "user", text: "質問: それ誰？" }]);
+		for (const [content] of mockDiscordInstance.editOriginalMessage.mock
+			.calls) {
+			expect(content).toMatch(/^> 🔄 それ誰？\n/);
+		}
+		expect(mockHistoryRepository.save).toHaveBeenCalledWith("conversation", [
+			{ role: "user", text: "質問: それ誰？" },
+			{ role: "assistant", text: "answer" },
+		]);
+	});
+
+	it("marks a failed reset too", async () => {
+		await runQuestion({ channel, resetConversation: true }, true);
+
+		expect(mockDiscordInstance.postMessage.mock.calls[0]?.[0]).toMatch(
+			/^> 🔄 それ誰？\n:rotating_light:/,
 		);
 	});
 });
