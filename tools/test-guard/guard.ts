@@ -172,6 +172,44 @@ export function readChanges(base: string, head: string): FileChange[] {
 	return changes;
 }
 
+/** Drops line positions and blob names, which change when main moves. */
+const withoutPositions = (diff: string) =>
+	diff.replace(/^@@ .*$/gm, "@@").replace(/^index .*$/gm, "index");
+
+const isSameChange = (first: string, second: string) =>
+	withoutPositions(first) === withoutPositions(second);
+
+/**
+ * An approval names a commit. It also covers a later head when only main was
+ * merged in between, so that the pull request's own diff is still the same.
+ */
+export function isApproved(
+	base: string,
+	head: string,
+	approvals: string[],
+	run = git,
+): boolean {
+	// Only the pull request's own commits count. Resolving the approved name
+	// with Git could instead find a tag or branch that looks like a commit.
+	const commits = run("rev-list", `${base}..${head}`).trim().split("\n");
+	const ownDiff = (commit: string) =>
+		run(
+			"diff",
+			"--binary",
+			"--no-color",
+			"--no-ext-diff",
+			"--no-renames",
+			run("merge-base", base, commit).trim(),
+			commit,
+		);
+	return commits
+		.filter((commit) => approvals.some((name) => commit.startsWith(name)))
+		.some(
+			(commit) =>
+				commit === head || isSameChange(ownDiff(commit), ownDiff(head)),
+		);
+}
+
 const isSensitive = (path: string) =>
 	TEST_FILE.test(path) ||
 	path === "package.json" ||
@@ -183,8 +221,10 @@ const isSameKind = (from: string, to: string) =>
 	TEST_FILE.test(to) &&
 	/^(src|tools)\//.exec(from)?.[1] === /^(src|tools)\//.exec(to)?.[1];
 
-function main([base, head]: string[]): void {
-	if (!base || !head) throw new Error("Usage: guard.ts <base> <head>");
+function main([base, head, ...approvals]: string[]): void {
+	if (!base || !head) {
+		throw new Error("Usage: guard.ts <base> <head> [approved commit...]");
+	}
 	const findings = findWeakening(readChanges(base, head));
 	if (findings.length === 0) {
 		console.log("テストを弱める変更はありません。");
@@ -193,7 +233,7 @@ function main([base, head]: string[]): void {
 	console.log("テストを弱める可能性がある変更:");
 	for (const finding of findings) console.log(`- ${finding}`);
 	// Distinct from 1, which Node uses when the guard itself fails.
-	process.exitCode = 2;
+	process.exitCode = isApproved(base, head, approvals) ? 3 : 2;
 }
 
 if (import.meta.main) main(process.argv.slice(2));

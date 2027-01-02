@@ -238,7 +238,9 @@ other.
   removing a feature, explain it to the user in plain Japanese: which behavior
   is no longer tested and why. The user approves it by commenting
   `/approve-test-change <head commit SHA>` on the pull request. Agents never
-  post this comment. New commits need new approval.
+  post this comment. The approval stays valid when a later commit only merges
+  `main` and leaves the pull request's own diff unchanged. Any other new commit
+  needs new approval.
 - The guard runs from `main`, so changes to it take effect after merging.
 - The guard does not notice an assertion that became less strict without
   reducing the count. Point out such changes in the pull request description.
