@@ -15,10 +15,7 @@ const answerOnly = new Set([
 ]);
 
 const nonRuntimeFiles = new Set([
-	".github/workflows/claude-code-review.yml",
 	".github/workflows/claude.yml",
-	".github/workflows/issue-triage.yml",
-	".github/workflows/readme-sync.yml",
 	".github/workflows/renovate-autofix.yml",
 	".github/workflows/renovate-watch.yml",
 	".github/workflows/security-update.yml",

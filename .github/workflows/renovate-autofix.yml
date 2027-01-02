@@ -119,9 +119,9 @@ jobs:
               '2. Identify what broke (type errors, lint issues, or test failures from the dependency update)',
               '3. Fix the code to work with the updated dependencies',
               '4. Run `npm run check` to fix any formatting/lint issues',
-              '5. Run `npm test` to verify tests pass',
-              '6. If `npm run cf-typegen` generates changed types, include those changes',
-              '7. Commit and push the fixes to this PR branch',
+              '5. If `npm run cf-typegen` generates changed types, include those changes',
+              '6. Run `npm run verify` to check types, lint, tests, and the build',
+              '7. Commit and push the fixes to this PR branch, then finish without waiting for CI',
             ].join('\n');
 
             await github.rest.issues.createComment({

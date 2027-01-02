@@ -109,7 +109,6 @@ jobs:
           echo "Worker root returned $status"
           [ "$status" = "200" ]
 
-      # GITHUB_TOKEN で作る Issue は Issue Triage を起動しない。
       - name: Sync tracking issue
         if: always()
         env:
