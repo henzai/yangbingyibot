@@ -46,7 +46,7 @@ jobs:
             echo
           } > "$out"
           gh pr list --state closed --limit 50 \
-            --search 'in:title README.md -is:merged author:henzai' \
+            --search 'in:title README -is:merged author:henzai' \
             --json number,createdAt,body \
             --jq '.[] | "## PR #\(.number) (\(.createdAt[0:10])) — 却下\n\n\(.body)\n"' >> "$out" || true
           echo "REJECTED_PROPOSALS_FILE=$out" >> "$GITHUB_ENV"
