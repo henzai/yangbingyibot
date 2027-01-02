@@ -179,7 +179,8 @@ other.
   test channel is available, run one Discord `/ask` end-to-end check.
 - Confirm the next scheduled health check reports no KV, Gemini, or Google
   service-account failure. Ask before any production rollback or other
-  destructive recovery action.
+  destructive recovery action. The only exception is the automatic rollback
+  described in "Deploy guard".
 - Skip the post-deployment runtime checks above (root endpoint, Cloudflare
   logs, Discord `/ask`, and scheduled health check) when the merged diff
   touches no runtime files, because the redeployed Worker is identical.
@@ -188,6 +189,18 @@ other.
   as `*.md`, `docs/`, `.agents/`, or `.claude/` qualify. Still monitor the
   `main` CI run and its `deploy` job, and state in the summary that the checks
   were skipped and why.
+
+## Deploy guard
+
+- The `deploy` job runs `tools/deploy-guard/deploy.ts`. It deploys, confirms
+  that the new version serves the root endpoint and rejects a forged Discord
+  signature, and otherwise rolls back to the previously active version. A
+  rollback fails the job and is reported in an Issue.
+- A rollback restores Worker code and bindings only. It does not restore KV
+  data, cron triggers, or Workflow registration, and `main` still contains the
+  faulty commit, so fix or revert it in a new pull request.
+- The guard does not check answer quality. The Discord `/ask` check still
+  covers that.
 
 ## Automated security updates
 

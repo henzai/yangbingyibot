@@ -17,7 +17,12 @@ export { AnswerQuestionWorkflow } from "./workflows/answerQuestionWorkflow";
 
 const app = new Hono<{ Bindings: Bindings }>();
 
-app.get("/", (c) => c.text("Hello Cloudflare Workers!"));
+app.get("/", (c) => {
+	// The deploy guard uses this to confirm that the new version is serving.
+	const version = c.env.CF_VERSION_METADATA?.id;
+	if (version) c.header("X-Worker-Version", version);
+	return c.text("Hello Cloudflare Workers!");
+});
 
 app.post("/", verifyDiscordInteraction, async (c) => {
 	const receivedAt = Date.now();
