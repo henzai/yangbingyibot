@@ -22,19 +22,26 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Create GitHub App token
+        uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: Iv23libN3MTbft7uQPjt
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          token: ${{ secrets.PAT_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
 
       # 過去に人間がクローズした (= 却下した) 同期PRを集め、
       # 同じ提案を繰り返さないための入力にする。
-      # PR本文はPATを持つClaudeに渡る。公開リポジトリでは誰でもPRを作れるので、
+      # PR本文は書き込み権限を持つClaudeに渡る。公開リポジトリでは誰でもPRを作れるので、
       # 第三者の文章が混ざらないよう作者を必ず限定する。
       - name: Collect previously rejected proposals
         env:
-          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
           out="${RUNNER_TEMP}/rejected-readme-proposals.md"
@@ -46,7 +53,7 @@ jobs:
             echo
           } > "$out"
           gh pr list --state closed --limit 50 \
-            --search 'in:title README -is:merged author:henzai' \
+            --search 'in:title README -is:merged author:henzai author:app/yangbingyibot-ai' \
             --json number,createdAt,body \
             --jq '.[] | "## PR #\(.number) (\(.createdAt[0:10])) — 却下\n\n\(.body)\n"' >> "$out" || true
           echo "REJECTED_PROPOSALS_FILE=$out" >> "$GITHUB_ENV"
@@ -57,7 +64,8 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ secrets.PAT_TOKEN }}
+          allowed_bots: yangbingyibot-ai
+          github_token: ${{ steps.app-token.outputs.token }}
           # 手順に必要な操作だけを許可する。アクションの既定は auto モードで、
           # .claude/settings.json の許可 (gh:* など) も読み込むため、両方を無効にする。
           claude_args: >-
