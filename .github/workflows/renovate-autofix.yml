@@ -187,13 +187,16 @@ jobs:
             const isAutomergeEnabled = pr.data.body?.includes(
               '**Automerge**: Enabled.',
             );
+            // Breaking changes that Claude adapted the code to need a review.
+            const isMajor = labels.includes('major-update');
             const headMatches = pr.data.head.sha === run.data.head_sha;
 
-            if (!isRenovate || !wasAutoFixed || !isAutomergeEnabled || !headMatches) {
+            if (!isRenovate || !wasAutoFixed || !isAutomergeEnabled || isMajor || !headMatches) {
               console.log(`PR #${prNumber} does not meet auto-merge conditions`, {
                 isRenovate,
                 wasAutoFixed,
                 isAutomergeEnabled,
+                isMajor,
                 headMatches,
               });
               return;
