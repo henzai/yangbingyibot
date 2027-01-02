@@ -240,3 +240,14 @@ other.
 - It reports failures and vulnerabilities it cannot fix in one Issue labeled
   `security-update`, and closes that Issue when nothing remains. It does not
   run Discord `/ask` or roll back production.
+
+## Renovate watch
+
+- `.github/workflows/renovate-watch.yml` runs daily and lists stalled Renovate
+  pull requests in one Issue labeled `renovate-stalled`. It closes the Issue
+  when none remain.
+- A pull request is stalled when a check has failed for two hours, which leaves
+  time for the Claude auto-fix, or when an automerge update stays open for
+  three days. Updates that need a manual merge, such as major versions, are
+  reported only when a check fails.
+- It only reports. It does not retry, fix, or merge anything.
