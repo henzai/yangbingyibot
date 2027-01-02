@@ -51,6 +51,8 @@ development.
 - Preserve user changes. Do not include unrelated files, commits, or generated
   changes in the task branch.
 - Add or update tests for changed behavior, then run `npm run verify`.
+- Update `README.md` in the same pull request when a change makes it wrong. No
+  workflow checks it.
 - If `npm run check` changes files, inspect those changes and run
   `npm run verify` again.
 - Review the complete branch diff against `origin/main` before publishing it.
@@ -254,6 +256,8 @@ other.
 - A rollback restores Worker code and bindings only. It does not restore KV
   data, cron triggers, or Workflow registration, and `main` still contains the
   faulty commit, so fix or revert it in a new pull request.
+- The `report-failure` job opens an Issue when any CI job fails on `main`,
+  including failures before `deploy` that leave the change undeployed.
 - The guard does not check answer quality. The Discord `/ask` check still
   covers that.
 
