@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { countTableRows, findWeakening } from "./guard";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { countTableRows, findWeakening, isApproved } from "./guard";
 
 const path = "src/a.test.ts";
 const two = `it("a", () => { expect(1).toBe(1); });
@@ -147,5 +151,106 @@ describe("countTableRows", () => {
 		["it.each(table)", 0],
 	])("counts %s", (source, expected) => {
 		expect(countTableRows(source)).toBe(expected);
+	});
+});
+
+describe("isApproved", () => {
+	let directory: string;
+	const run = (...args: string[]) => {
+		const identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+		const result = spawnSync("git", ["-C", directory, ...identity, ...args], {
+			encoding: "utf8",
+		});
+		if (result.status !== 0) throw new Error(result.stderr);
+		return result.stdout;
+	};
+	const commit = (file: string, content: string) => {
+		writeFileSync(join(directory, file), content);
+		run("add", "-A");
+		run("commit", "-qm", file);
+		return run("rev-parse", "HEAD").trim();
+	};
+	const lines = (...changed: string[]) =>
+		[...changed, ..."abcdefghij"].join("\n");
+	const mergeMain = () => {
+		run("merge", "-q", "--no-edit", "main");
+		return run("rev-parse", "HEAD").trim();
+	};
+	let approved: string;
+
+	beforeEach(() => {
+		directory = mkdtempSync(join(tmpdir(), "test-guard-"));
+		run("init", "-q", "-b", "main");
+		commit("a.txt", `${lines()}\nlast`);
+		run("checkout", "-q", "-b", "feature");
+		approved = commit("a.txt", lines());
+		run("checkout", "-q", "main");
+	});
+	afterEach(() => rmSync(directory, { recursive: true, force: true }));
+
+	it("accepts the approved commit, also by a short name", () => {
+		expect(isApproved("main", approved, [approved], run)).toBe(true);
+		expect(isApproved("main", approved, [approved.slice(0, 7)], run)).toBe(
+			true,
+		);
+		expect(isApproved("main", approved, [], run)).toBe(false);
+	});
+
+	it("carries over when only main was merged, more than once", () => {
+		// main also changes the file with the approved change.
+		commit("a.txt", `${lines("new first line")}\nlast`);
+		run("checkout", "-q", "feature");
+		mergeMain();
+		run("checkout", "-q", "main");
+		commit("b.txt", "other");
+		run("checkout", "-q", "feature");
+		expect(isApproved("main", mergeMain(), [approved], run)).toBe(true);
+	});
+
+	it("does not cover a later commit", () => {
+		run("checkout", "-q", "feature");
+		const head = commit("c.txt", "more");
+		expect(isApproved("main", head, [approved], run)).toBe(false);
+	});
+
+	it("does not cover a change hidden in a merge commit", () => {
+		commit("b.txt", "other");
+		run("checkout", "-q", "feature");
+		mergeMain();
+		writeFileSync(join(directory, "b.txt"), "weakened");
+		run("commit", "-qa", "--amend", "--no-edit");
+		const head = run("rev-parse", "HEAD").trim();
+		expect(isApproved("main", head, [approved], run)).toBe(false);
+	});
+
+	it("does not cover the same change made elsewhere", () => {
+		run("checkout", "-q", "feature");
+		const first = commit("c.txt", "x\n".repeat(20));
+		commit("c.txt", "x\n".repeat(30));
+		const head = commit("c.txt", "x\n".repeat(20));
+		expect(isApproved("main", head, [first], run)).toBe(false);
+	});
+
+	it("does not cover a merge of another branch", () => {
+		run("checkout", "-q", "-b", "other");
+		commit("b.txt", "other");
+		run("checkout", "-q", "feature");
+		run("merge", "-q", "--no-edit", "other");
+		const head = run("rev-parse", "HEAD").trim();
+		expect(isApproved("main", head, [approved], run)).toBe(false);
+	});
+
+	it("does not cover resolved conflicts", () => {
+		commit("a.txt", `${lines()}\nchanged`);
+		run("checkout", "-q", "feature");
+		expect(mergeMain).toThrow();
+		const head = commit("a.txt", lines());
+		expect(isApproved("main", head, [approved], run)).toBe(false);
+	});
+
+	it("ignores tags named like a commit and commits outside the branch", () => {
+		const onMain = commit("b.txt", "other");
+		run("tag", "abcdef1", approved);
+		expect(isApproved("main", approved, ["abcdef1", onMain], run)).toBe(false);
 	});
 });
