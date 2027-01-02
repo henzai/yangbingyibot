@@ -12,7 +12,7 @@ import {
 import { logger as defaultLogger, type Logger } from "../utils/logger";
 import { withRetry } from "../utils/retry";
 
-const GOOGLE_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"];
+const GOOGLE_SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"];
 const SHEETS_RETRY_CONFIG = {
 	maxAttempts: 3,
 	initialDelayMs: 500,
@@ -190,14 +190,14 @@ async function fetchSheetDescription(
 	}
 
 	try {
-		await executeSheetsRequest(
+		// loadCells() calls getByDataFilter, which rejects the read-only scope.
+		const values = await executeSheetsRequest(
 			"load description sheet",
 			"シート説明の取得に失敗しました。",
 			log,
-			async () => await sheet.loadCells("A1"),
+			async () => await sheet.getCellsInRange("A1"),
 		);
-		const cell = sheet.getCellByA1("A1");
-		return cell.value?.toString() || "";
+		return values?.[0]?.[0]?.toString() || "";
 	} catch (error) {
 		log.warn("Failed to load description cell", {
 			...getExternalErrorLogContext(error),

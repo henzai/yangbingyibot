@@ -5,6 +5,9 @@ import {
 import { logger as defaultLogger, type Logger } from "../utils/logger";
 
 const DISCORD_API_BASE = "https://discord.com/api/v10";
+// Messages echo the question and LLM output, so they must never ping anyone.
+// Discord applies its defaults to any request that omits this, edits included.
+const NO_MENTIONS = { allowed_mentions: { parse: [] } };
 
 export interface DiscordMediaGalleryItem {
 	media: { url: string };
@@ -38,7 +41,7 @@ export class DiscordWebhookClient {
 		try {
 			const res = await fetch(`${this.endpoint}/messages/@original`, {
 				method: "PATCH",
-				body: JSON.stringify({ content }),
+				body: JSON.stringify({ content, ...NO_MENTIONS }),
 				headers: { "Content-Type": "application/json" },
 			});
 
@@ -84,7 +87,7 @@ export class DiscordWebhookClient {
 		try {
 			const res = await fetch(this.endpoint, {
 				method: "POST",
-				body: JSON.stringify(body),
+				body: JSON.stringify({ ...body, ...NO_MENTIONS }),
 				headers: { "Content-Type": "application/json" },
 			});
 
