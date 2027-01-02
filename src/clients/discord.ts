@@ -1,3 +1,4 @@
+import type { DiscordActionRow } from "../discord/buttons";
 import type { ChannelMessage } from "../discord/channelLog";
 import {
 	externalServiceErrorFromResponse,
@@ -42,11 +43,14 @@ export class DiscordWebhookClient {
 	 * Edit the original deferred response message (PATCH).
 	 * Used for streaming updates.
 	 */
-	async editOriginalMessage(content: string): Promise<void> {
+	async editOriginalMessage(
+		content: string,
+		components?: DiscordActionRow[],
+	): Promise<void> {
 		try {
 			const res = await fetch(`${this.endpoint}/messages/@original`, {
 				method: "PATCH",
-				body: JSON.stringify({ content, ...NO_MENTIONS }),
+				body: JSON.stringify({ content, components, ...NO_MENTIONS }),
 				headers: { "Content-Type": "application/json" },
 			});
 
@@ -74,8 +78,11 @@ export class DiscordWebhookClient {
 	 * Used for sending responses (e.g., error messages).
 	 * Throws on failure.
 	 */
-	async postMessage(content: string): Promise<void> {
-		await this.post({ content }, "post message");
+	async postMessage(
+		content: string,
+		components?: DiscordActionRow[],
+	): Promise<void> {
+		await this.post({ content, components }, "post message");
 	}
 
 	/**

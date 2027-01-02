@@ -9,6 +9,7 @@ Google Sheetsのナレッジベースと設定可能なLLM（未設定時はGoog
 - Gemini / OpenAIでストリーミング回答（リアルタイムでDiscordメッセージを段階的更新）
 - providerが公開する推論要約の表示（対応時のみ、💭 AI要約で表示）
 - サーバーでは、質問されたチャンネルの直近の会話（3時間以内、最大100件）を読んで話の流れを踏まえて回答
+- 回答の下のボタンで「続けて聞く」「写真を見る」「もっと詳しく」（誰でも押せる。写真と詳細は1つの回答につき1回）
 - `/ask` の `reset` オプションで、ここまでの会話を使わずに新しい話題を開始
 - 質問と回答の履歴（サーバーはチャンネル単位、DMは利用者単位）と、接続先別のシートデータをKVに保持
 - Analytics Engineでメトリクス収集
@@ -33,7 +34,7 @@ Cron (5分間隔) → Health Check → GitHub Issues (障害通知)
 
 1. Discordから `/` エンドポイントへPOSTリクエスト
 2. ミドルウェアでDiscord署名を検証（Ed25519）
-3. 即座に遅延レスポンス（DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE）を返却
+3. 即座に遅延レスポンス（DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE）を返却（「続けて聞く」ボタンでは入力欄を開き、送信後に同じ流れで処理）
 4. Cloudflare Workflow (`AnswerQuestionWorkflow`) を非同期実行:
    - Step 1: Google SheetsからシートデータをKVキャッシュ経由で取得
    - Step 2: KVから質問と回答の履歴を取得（DMと、チャンネルを読めないときに使用）

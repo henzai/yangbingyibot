@@ -30,6 +30,8 @@ export interface ChannelLog {
 	text: string;
 	/** Label of the person asking the current question, when known. */
 	asker?: string;
+	/** For display in Discord only. Never log, store, or send it elsewhere. */
+	askerId?: string;
 	messageCount: number;
 	/**
 	 * Messages by people that arrived without any content. All of them being
@@ -159,7 +161,7 @@ export function buildChannelLog(
 
 	return {
 		text: kept.join("\n"),
-		...(askerId ? { asker: labelOf(askerId) } : {}),
+		...(askerId ? { asker: labelOf(askerId), askerId } : {}),
 		messageCount: kept.length,
 		emptyCount,
 	};

@@ -54,6 +54,25 @@ describe("DiscordDeliveryService", () => {
 		expect(transport.postMessage).not.toHaveBeenCalled();
 	});
 
+	it("puts buttons only below the last message", async () => {
+		const buttons = [{ type: 1, components: [] }];
+		const single = createService();
+		await single.service.deliverFinal("answer", buttons);
+		expect(single.transport.editOriginalMessage.mock.calls).toEqual([
+			["answer", buttons],
+		]);
+
+		const split = createService();
+		await split.service.deliverFinal("a".repeat(5000), buttons);
+		expect(split.transport.editOriginalMessage.mock.calls).toEqual([
+			["a".repeat(2000)],
+		]);
+		expect(split.transport.postMessage.mock.calls).toEqual([
+			["a".repeat(2000)],
+			["a".repeat(1000), buttons],
+		]);
+	});
+
 	it("edits only the first chunk for a streaming preview", async () => {
 		const { service, transport } = createService();
 		const content = "a".repeat(4000);

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
 	createConversationKey,
 	getInteractionType,
+	parseButtonPress,
 	parseDiscordAskCommand,
+	parseQuestionModal,
 } from "./interaction";
 
 function guildInteraction(question = "  質問です  ") {
@@ -190,6 +192,76 @@ describe("Discord interaction parsing", () => {
 			);
 		},
 	);
+});
+
+describe("answer button parsing", () => {
+	const origin = {
+		id: "1001",
+		token: "token",
+		guild_id: "guild-1",
+		channel_id: "2002",
+		member: { user: { id: "user-1" } },
+		message: { id: "3003", content: "> もっと詳しく（<@777>）\n回答" },
+	};
+	const button = { ...origin, type: 3, data: { custom_id: "answer:detail" } };
+	const modal = (value: unknown, customId = "answer-question") => ({
+		...origin,
+		type: 5,
+		data: {
+			custom_id: customId,
+			components: [
+				{ type: 10 },
+				{ type: 18, component: { custom_id: "question", value } },
+			],
+		},
+	});
+
+	it("shares the conversation with /ask and drops the previous asker", async () => {
+		const press = await parseButtonPress(button);
+
+		expect(press.followUp).toEqual({
+			action: "detail",
+			answer: "> もっと詳しく\n回答",
+		});
+		const ask = await parseDiscordAskCommand({
+			...guildInteraction(),
+			...{ id: "1001", channel_id: "2002" },
+		});
+		expect(press.conversationKey).toBe(ask.conversationKey);
+		expect(JSON.stringify(press)).not.toMatch(/user-1|777/);
+	});
+
+	it("works in DMs and without readable message content", async () => {
+		const press = await parseButtonPress({
+			...button,
+			guild_id: undefined,
+			member: undefined,
+			user: { id: "dm-user" },
+			message: { id: "3003" },
+		});
+
+		expect(press).not.toHaveProperty("channel");
+		expect(press.followUp.answer).toBe("");
+	});
+
+	it.each([undefined, { id: "x/1" }, { content: "text" }])(
+		"rejects a button without a valid message",
+		async (message) => {
+			await expect(parseButtonPress({ ...button, message })).rejects.toThrow(
+				"missing or invalid message",
+			);
+		},
+	);
+
+	it.each([
+		["an empty question", modal("  "), "question must be between"],
+		["a missing question", modal(undefined), "question must be between"],
+		["an oversized question", modal("x".repeat(6001)), "must be between"],
+		["another modal", modal("question", "other"), "unknown modal"],
+		["no data", { ...origin, type: 5 }, "unknown modal"],
+	])("rejects %s", async (_name, value, message) => {
+		await expect(parseQuestionModal(value)).rejects.toThrow(message);
+	});
 });
 
 describe("conversation keys", () => {

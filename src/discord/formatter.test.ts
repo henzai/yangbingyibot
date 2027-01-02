@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	ASKER_MENTION,
 	DISCORD_CONTENT_LIMIT,
 	formatAnswer,
 	formatError,
@@ -9,9 +10,16 @@ import {
 	markReset,
 	normalizeDiscordText,
 	splitContent,
+	withAsker,
 } from "./formatter";
 
 describe("Discord formatter", () => {
+	it("shows who pressed a button and can remove it again", () => {
+		const shown = withAsker("もっと詳しく", "123");
+		expect(shown).toBe("もっと詳しく（<@123>）");
+		expect(shown.replace(ASKER_MENTION, "")).toBe("もっと詳しく");
+	});
+
 	it("recognizes an answer that started a new topic", () => {
 		expect(isResetAnswer(formatAnswer(markReset("question"), "answer"))).toBe(
 			true,
