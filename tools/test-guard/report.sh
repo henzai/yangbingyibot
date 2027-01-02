@@ -13,26 +13,21 @@ publish() {
 }
 
 git fetch --quiet origin "refs/pull/$NUMBER/head"
+# Anyone with write access can edit the owner's comments, so edited ones do not
+# count. The pattern allows only hexadecimal names, which are safe unquoted.
+approvals=$(gh api --paginate "$repo/issues/$NUMBER/comments" --jq "
+	.[] | select(.user.login == \"${GITHUB_REPOSITORY%%/*}\")
+	| select(.created_at == .updated_at) | .body
+	| capture(\"^/approve-test-change (?<sha>[0-9a-f]{7,40})\\\\s*\$\").sha")
 status=0
-report=$(node "$(dirname "$0")/guard.ts" HEAD "$sha") || status=$?
+# shellcheck disable=SC2086
+report=$(node "$(dirname "$0")/guard.ts" HEAD "$sha" $approvals) || status=$?
 echo "$report" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 case "$status" in
 0) publish success "テストを弱める変更なし" ;;
-2)
-	# An approval names the commit, so it never covers later commits. Anyone with
-	# write access can edit the owner's comments, so edited ones do not count.
-	approvals=$(gh api --paginate "$repo/issues/$NUMBER/comments" --jq "
-		.[] | select(.user.login == \"${GITHUB_REPOSITORY%%/*}\")
-		| select(.created_at == .updated_at) | .body
-		| capture(\"^/approve-test-change (?<sha>[0-9a-f]{7,40})\\\\s*\$\").sha
-		| . as \$approved | select(\"$sha\" | startswith(\$approved))")
-	if [ -n "$approvals" ]; then
-		publish success "テストの削減を承認済み"
-	else
-		publish failure "テストを弱める可能性あり。詳細を確認してください"
-	fi
-	;;
+2) publish failure "テストを弱める可能性あり。詳細を確認してください" ;;
+3) publish success "テストの削減を承認済み" ;;
 *)
 	publish error "検査を実行できませんでした"
 	exit 1
