@@ -2,6 +2,7 @@ import { InteractionResponseType, InteractionType } from "discord-interactions";
 import { Hono } from "hono";
 import { loadConfig } from "./config";
 import type { Bindings } from "./contracts";
+import { syncCommands } from "./discord/commandSync";
 import {
 	getInteractionType,
 	parseDiscordAskCommand,
@@ -114,5 +115,6 @@ export default {
 		const log = logger.withContext({ trigger: "scheduled" });
 		log.info("Cron health check started");
 		ctx.waitUntil(runHealthCheck(env, log));
+		ctx.waitUntil(syncCommands(env, log));
 	},
 };

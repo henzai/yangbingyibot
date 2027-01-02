@@ -23,8 +23,8 @@
 - `npm run verify`: run all non-writing checks, tests, and a Wrangler deploy
   dry-run. This is the required final local verification command.
 - `npm run deploy`: deploy the Worker to Cloudflare production.
-- `npm run register`: register Discord slash commands. Run it only when command
-  definitions change.
+- `npm run register`: register Discord slash commands by hand. Rarely needed:
+  the scheduled handler registers `src/discord/commands.json` when it changes.
 
 ## Environment variables
 

@@ -13,6 +13,8 @@ const NO_MENTIONS = { allowed_mentions: { parse: [] } };
 // The most that Discord returns in one request.
 const CHANNEL_MESSAGE_LIMIT = 100;
 const CHANNEL_READ_TIMEOUT_MS = 3_000;
+const COMMAND_WRITE_TIMEOUT_MS = 10_000;
+const USER_AGENT = "DiscordBot (https://workers.cloudflare.com, 1.0)";
 
 export interface DiscordMediaGalleryItem {
 	media: { url: string };
@@ -133,7 +135,7 @@ export async function fetchChannelMessages(
 			{
 				headers: {
 					Authorization: `Bot ${botToken}`,
-					"User-Agent": "DiscordBot (https://workers.cloudflare.com, 1.0)",
+					"User-Agent": USER_AGENT,
 				},
 				signal: AbortSignal.timeout(CHANNEL_READ_TIMEOUT_MS),
 			},
@@ -147,6 +149,45 @@ export async function fetchChannelMessages(
 			);
 		}
 		return await res.json<ChannelMessage[]>();
+	} catch (error) {
+		throw normalizeExternalServiceError(error, {
+			service: "discord",
+			operation,
+			userMessage,
+		});
+	}
+}
+
+/** Replace every global command of the application. Throws on failure. */
+export async function overwriteCommands(
+	botToken: string,
+	applicationId: string,
+	commands: readonly object[],
+): Promise<void> {
+	const operation = "register commands";
+	const userMessage = "コマンドを登録できませんでした。";
+	try {
+		const res = await fetch(
+			`${DISCORD_API_BASE}/applications/${applicationId}/commands`,
+			{
+				method: "PUT",
+				body: JSON.stringify(commands),
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bot ${botToken}`,
+					"User-Agent": USER_AGENT,
+				},
+				signal: AbortSignal.timeout(COMMAND_WRITE_TIMEOUT_MS),
+			},
+		);
+		if (!res.ok) {
+			throw externalServiceErrorFromResponse(
+				"discord",
+				operation,
+				res,
+				userMessage,
+			);
+		}
 	} catch (error) {
 		throw normalizeExternalServiceError(error, {
 			service: "discord",
