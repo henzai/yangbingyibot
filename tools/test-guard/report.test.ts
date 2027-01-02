@@ -35,14 +35,17 @@ describe("report.sh", () => {
 		git("update-ref", "refs/pull/1/head", head);
 		git("checkout", "-q", "main");
 		git("remote", "add", "origin", ".");
-		// Run the real comment filter, but never contact GitHub.
+		// Stub only the API. Unexpected requests, including comment reads, fail.
 		writeFileSync(
 			join(dir, "gh"),
 			`#!/usr/bin/env bash
 set -eu
 case "$2" in
 repos/owner/repo/pulls/1) echo "$PR" ;;
---paginate) jq -r "$5" <<<"$COMMENTS" ;;
+repos/owner/repo/commits/*/pulls) echo "[$PR]" ;;
+repos/owner/repo/actions/workflows/test-guard.yml/runs\\?branch=main\\&event=workflow_run\\&status=success\\&per_page=100) echo "$RUNS" ;;
+repos/owner/repo/actions/runs/42/approvals) echo "$REVIEWS" ;;
+repos/owner/repo/actions/runs/99/approvals) echo "$PREVIOUS" ;;
 repos/owner/repo/statuses/*) echo "$*" ;;
 *) exit 90 ;;
 esac
@@ -56,6 +59,8 @@ esac
 		writeFileSync(output, "");
 		const sha = env.HEAD_SHA ?? head;
 		const pr = {
+			number: 1,
+			state: "open",
 			head: { sha, repo: { full_name: env.REPO ?? "owner/repo" } },
 			base: { ref: "main" },
 			user: { login: env.AUTHOR ?? "owner" },
@@ -71,14 +76,16 @@ esac
 					PATH: `${dir}:${process.env.PATH}`,
 					NUMBER: "1",
 					GITHUB_REPOSITORY: "owner/repo",
-					GITHUB_EVENT_NAME: "workflow_run",
+					GITHUB_RUN_ID: "42",
 					HEAD_SHA: sha,
 					RUN_URL: "https://example.invalid/run",
 					GITHUB_STEP_SUMMARY: join(dir, "summary"),
 					GITHUB_OUTPUT: output,
 					RUNNER_TEMP: dir,
 					PR: JSON.stringify(pr),
-					COMMENTS: "[]",
+					RUNS: '{"workflow_runs":[]}',
+					REVIEWS: "[]",
+					PREVIOUS: "[]",
 					...env,
 				},
 			},
@@ -97,7 +104,7 @@ esac
 		"yangbingyibot-ai[bot]",
 	])("requests review for a flagged change by %s", (AUTHOR) => {
 		expect(run({ AUTHOR })).toContain("state=pending");
-		expect(readFileSync(output, "utf8")).toBe("review=true\n");
+		expect(readFileSync(output, "utf8")).toBe("number=1\nreview=true\n");
 		expect(readFileSync(join(dir, "findings.txt"), "utf8")).toContain(
 			"src/a.test.ts",
 		);
@@ -106,42 +113,89 @@ esac
 	it.each([
 		["fork", "owner", "fork/repo"],
 		["untrusted author", "stranger", "owner/repo"],
-	])("fails a flagged %s without requesting review", (_label, AUTHOR, REPO) => {
-		expect(run({ AUTHOR, REPO })).toContain("state=failure");
+	])(
+		"requires owner approval for a flagged %s without AI",
+		(_label, AUTHOR, REPO) => {
+			expect(run({ AUTHOR, REPO })).toContain("state=pending");
+			expect(readFileSync(output, "utf8")).toBe("number=1\nmanual=true\n");
+		},
+	);
+
+	it("resolves a fork PR when workflow_run has no number", () => {
+		expect(run({ NUMBER: "", REPO: "fork/repo" })).toContain("state=pending");
+		expect(readFileSync(output, "utf8")).toBe("number=1\nmanual=true\n");
+	});
+
+	const reviews = (
+		login = "owner",
+		state = "approved",
+		name = "test-guard-approval",
+	) => JSON.stringify([{ user: { login }, state, environments: [{ name }] }]);
+	const manual = { APPROVAL_RESULT: "success", REVIEWS: reviews() };
+
+	it("does not publish for a superseded head, even after owner approval", () => {
+		const PR = JSON.stringify({
+			state: "open",
+			base: { ref: "main" },
+			head: { sha: base },
+		});
+		expect(run({ PR })).toBe("");
+		expect(run({ PR, VERDICT: "approve" }, "finish")).toBe("");
+		expect(() => run({ ...manual, PR }, "manual")).toThrow();
+	});
+
+	it.each([
+		["implicit unprotected environment", "[]"],
+		["someone else", reviews("stranger")],
+		["different environment", reviews("owner", "approved", "production")],
+		["rejection", reviews("owner", "rejected")],
+		["API error", "invalid"],
+	])("blocks approval with %s", (_label, REVIEWS) => {
+		expect(() => run({ ...manual, REVIEWS }, "manual")).toThrow(
+			expect.objectContaining({
+				stdout: expect.stringContaining("state=failure"),
+			}),
+		);
+	});
+
+	it("blocks a rejected environment job regardless of history", () => {
+		expect(() =>
+			run({ ...manual, APPROVAL_RESULT: "failure" }, "manual"),
+		).toThrow(
+			expect.objectContaining({
+				stdout: expect.stringContaining("state=failure"),
+			}),
+		);
+	});
+
+	it("accepts an owner approval for this run and exact head only", () => {
+		const result = run(manual, "manual");
+		expect(result).toContain(`statuses/${head} -f state=success`);
+		expect(result).toContain("オーナーがテスト変更を承認");
 		expect(readFileSync(output, "utf8")).toBe("");
 	});
 
-	it("does not publish for a superseded head", () => {
-		expect(run({ PR: JSON.stringify({ head: { sha: base } }) })).toBe("");
-	});
-
-	const comment = (login: string, edited = false) =>
-		JSON.stringify([
-			{
-				user: { login },
-				created_at: "a",
-				updated_at: edited ? "b" : "a",
-				body: `/approve-test-change ${head}`,
-			},
-		]);
-	it("does not overwrite a verdict for an invalid comment", () => {
-		for (const COMMENTS of [comment("stranger"), comment("owner", true)]) {
-			expect(
-				run({
-					GITHUB_EVENT_NAME: "issue_comment",
-					COMMENTS,
-					HEAD_SHA: "",
-					PR: JSON.stringify({ head: { sha: head } }),
-				}),
-			).toBe("");
-		}
-	});
-
-	it("accepts an owner approval for the exact head", () => {
-		const result = run({ COMMENTS: comment("owner") });
-		expect(result).toContain("state=success");
-		expect(result).toContain("承認済み");
-		expect(readFileSync(output, "utf8")).toBe("");
+	const history = (sha: string, number = 1) =>
+		JSON.stringify({
+			workflow_runs: [
+				{ id: 99, display_title: `Test Guard PR #${number} @ ${sha}` },
+			],
+		});
+	it("only carries a matching run with verified owner approval", () => {
+		const RUNS = history(head);
+		expect(run({ RUNS, PREVIOUS: reviews() })).toContain("state=success");
+		expect(run({ RUNS, PREVIOUS: reviews("stranger") })).toContain(
+			"state=pending",
+		);
+		expect(run({ RUNS: history(base), PREVIOUS: reviews() })).toContain(
+			"state=pending",
+		);
+		expect(run({ RUNS: history(head, 2), PREVIOUS: reviews() })).toContain(
+			"state=pending",
+		);
+		expect(
+			run({ RUNS: history(head.slice(0, 7)), PREVIOUS: reviews() }),
+		).toContain("state=pending");
 	});
 
 	it("runs the reviewer without GitHub credentials and exports only a validated verdict", () => {
@@ -178,11 +232,14 @@ echo '{"type":"result","subtype":"success","is_error":false,"structured_output":
 
 	it.each([
 		["approve", "success"],
-		["reject", "failure"],
-		["unknown", "error"],
+		["reject", "pending"],
+		["unknown", "pending"],
 	])("publishes %s only for the reviewed SHA", (VERDICT, state) => {
 		expect(run({ VERDICT }, "finish")).toContain(
 			`statuses/${head} -f state=${state}`,
+		);
+		expect(readFileSync(output, "utf8")).toBe(
+			VERDICT === "approve" ? "" : "manual=true\n",
 		);
 	});
 });

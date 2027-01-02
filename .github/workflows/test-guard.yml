@@ -1,39 +1,37 @@
 name: Test Guard
 
-# Both events run this workflow and the guard from main, so a pull request
-# cannot change its own judge. Never check out or run the pull request's code
-# here; the guard only reads its Git objects. The result is a commit status.
+# The run name binds owner approvals to the PR and full SHA for later main merges.
+run-name: "Test Guard PR #${{ github.event.workflow_run.pull_requests[0].number }} @ ${{ github.event.workflow_run.head_sha }}"
+
+# Run only from main. Never check out or execute the pull request's code.
 on:
   workflow_run:
     workflows: ["CI"]
     types: [requested]
-  issue_comment:
-    types: [created]
 
 permissions:
+  actions: read
   contents: read
   pull-requests: read
   statuses: write
 
+# A waiting approval must never block a newer commit.
+concurrency:
+  group: test-guard-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+env:
+  HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
 jobs:
   evaluate:
-    if: >
-      (github.event_name == 'workflow_run' &&
-      github.event.workflow_run.event == 'pull_request') ||
-      (github.event_name == 'issue_comment' &&
-      github.event.issue.pull_request &&
-      github.event.comment.user.login == github.repository_owner &&
-      startsWith(github.event.comment.body, '/approve-test-change '))
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # An owner override posted during review must still win.
-    concurrency:
-      group: test-guard-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.run_id }}
-      queue: max
-    env:
-      NUMBER: ${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
-      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    outputs:
+      number: ${{ steps.guard.outputs.number }}
+      manual: ${{ steps.guard.outputs.manual || steps.verdict.outputs.manual }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,11 +43,14 @@ jobs:
       - name: Evaluate and report
         id: guard
         env:
+          NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           GH_TOKEN: ${{ github.token }}
         run: tools/test-guard/report.sh
 
       - name: Install pinned Claude Code without running package scripts
         if: steps.guard.outputs.review == 'true'
+        id: install
+        continue-on-error: true
         working-directory: ${{ runner.temp }}
         timeout-minutes: 2
         run: |
@@ -58,16 +59,48 @@ jobs:
           tar -xzf claude.tgz --strip-components=1 package/claude
 
       - name: Review test protection
-        if: steps.guard.outputs.review == 'true'
+        if: steps.install.outcome == 'success'
         id: review
+        continue-on-error: true
         timeout-minutes: 4
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: node tools/test-guard/review.ts
 
       - name: Publish AI verdict
-        if: always() && steps.guard.outputs.review == 'true'
+        id: verdict
+        if: steps.guard.outputs.review == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.guard.outputs.number }}
           VERDICT: ${{ steps.review.outcome == 'success' && steps.review.outputs.verdict || 'error' }}
         run: tools/test-guard/report.sh finish
+
+  approve:
+    name: "テスト変更を承認 • PR #${{ needs.evaluate.outputs.number }} @ ${{ github.event.workflow_run.head_sha }}"
+    needs: evaluate
+    if: needs.evaluate.outputs.manual == 'true'
+    environment: test-guard-approval
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "環境の承認履歴を次のジョブで確認します"
+
+  publish:
+    needs: [evaluate, approve]
+    if: >-
+      ${{ !cancelled() && needs.evaluate.result == 'success' &&
+          needs.evaluate.outputs.manual == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify owner approval and publish for the reviewed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.evaluate.outputs.number }}
+          APPROVAL_RESULT: ${{ needs.approve.result }}
+        run: tools/test-guard/report.sh manual

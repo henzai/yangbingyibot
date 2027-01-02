@@ -239,15 +239,25 @@ other.
 - For same-repository PRs to `main` by the owner or bots trusted in `claude.yml`,
   Claude Sonnet reviews the findings and Git diff without tools. Every finding
   needs a reasoned approval for this head. Read the Japanese reasons in the
-  Test Guard run summary. Do not request a comment when the check passes.
+  Test Guard run summary. A passing check requires no manual action.
 - If blocked, restore lost protection first. AI errors, incomplete responses,
   binary or oversized patches (over 120,000 bytes) and untrusted PRs never
-  grant automatic approval. Rerun Test Guard for a transient error. If an
-  exception is necessary, explain in plain Japanese which behavior loses
-  coverage and why, or why the review could not confirm equivalent protection.
-  Only the owner may comment `/approve-test-change <head commit SHA>` on the PR.
-  Agents never post it. Only manual approvals carry over when later commits
-  solely merge `main` without conflicts.
+  grant automatic approval. For flagged changes without AI approval, the
+  check waits for the owner. Explain in plain Japanese what coverage was
+  lost or why the review could not verify equivalent protection.
+  After a transient AI error, cancel the waiting run and rerun all its jobs
+  instead of rejecting it.
+- To allow an exception, the owner opens the linked Test Guard run, checks
+  the PR number and SHA, and chooses **Review deployments** →
+  **test-guard-approval** → **Approve and deploy**. This only approves the
+  test change. It does not merge or deploy the Worker. Agents never approve
+  environments or bypass protection rules. PR comments cannot grant approval.
+- Keep the `test-guard-approval` environment restricted to `main`, with the
+  repository owner as its only required reviewer and self-review enabled.
+  The guard verifies the owner in GitHub's review history. It can reuse a
+  manual approval for the same PR and commit or clean merges of `main`
+  from the 100 most recent successful Test Guard runs on `main`. If the
+  original run cannot be matched, the guard evaluates the change again.
 - The guard runs from `main`, so changes to it take effect after merging.
 - The guard does not notice an assertion that became less strict without
   reducing the count. Point out such changes in the pull request description.

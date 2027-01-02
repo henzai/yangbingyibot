@@ -188,10 +188,10 @@ describe("isApproved", () => {
 	});
 	afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-	it("accepts the approved commit, also by a short name", () => {
+	it("accepts only the full approved commit SHA", () => {
 		expect(isApproved("main", approved, [approved], run)).toBe(true);
 		expect(isApproved("main", approved, [approved.slice(0, 7)], run)).toBe(
-			true,
+			false,
 		);
 		expect(isApproved("main", approved, [], run)).toBe(false);
 	});
