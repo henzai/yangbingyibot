@@ -215,7 +215,7 @@ export function isApproved(
 	let commit: string | undefined = head;
 	while (commit) {
 		const current: string = commit;
-		if (approvals.some((name) => current.startsWith(name))) return true;
+		if (approvals.includes(current)) return true;
 		commit = beforeMergingMain(base, current, run);
 	}
 	return false;
@@ -232,9 +232,17 @@ const isSameKind = (from: string, to: string) =>
 	TEST_FILE.test(to) &&
 	/^(src|tools)\//.exec(from)?.[1] === /^(src|tools)\//.exec(to)?.[1];
 
-function main([base, head, ...approvals]: string[]): void {
+function main(args: string[]): void {
+	const checkApproval = args[0] === "--is-approved";
+	const [base, head, ...approvals] = checkApproval ? args.slice(1) : args;
 	if (!base || !head) {
-		throw new Error("Usage: guard.ts <base> <head> [approved commit...]");
+		throw new Error(
+			"Usage: guard.ts [--is-approved] <base> <head> [approved commit...]",
+		);
+	}
+	if (checkApproval) {
+		process.exitCode = isApproved(base, head, approvals) ? 0 : 2;
+		return;
 	}
 	const findings = findWeakening(readChanges(base, head));
 	if (findings.length === 0) {
@@ -244,7 +252,7 @@ function main([base, head, ...approvals]: string[]): void {
 	console.log("テストを弱める可能性がある変更:");
 	for (const finding of findings) console.log(`- ${finding}`);
 	// Distinct from 1, which Node uses when the guard itself fails.
-	process.exitCode = isApproved(base, head, approvals) ? 3 : 2;
+	process.exitCode = 2;
 }
 
 if (import.meta.main) main(process.argv.slice(2));
