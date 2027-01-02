@@ -119,6 +119,10 @@ dataset = "yangbingyibot_metrics"
 [observability.logs]
 enabled = true
 
+# Identifies the serving version so that the deploy guard can verify a deployment.
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
 [[workflows]]
 name = "answer-question-workflow"
 binding = "ANSWER_QUESTION_WORKFLOW"
