@@ -12,7 +12,10 @@ on:
 
 jobs:
   claude:
+    # The App starts Claude only from a comment that begins with @claude, so
+    # that Claude's own comments mentioning @claude cannot start a loop.
     if: |
+      (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '@claude ') && github.event.comment.user.login == 'yangbingyibot-ai[bot]') ||
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') && github.event.comment.user.login == 'henzai') ||
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') && github.event.comment.user.login == 'henzai') ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude') && github.event.review.user.login == 'henzai') ||
@@ -24,18 +27,26 @@ jobs:
       issues: write
       actions: read # Required for Claude to read CI results on PRs
     steps:
+      - name: Create GitHub App token
+        uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: Iv23libN3MTbft7uQPjt
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 1
-          token: ${{ secrets.PAT_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ secrets.PAT_TOKEN }}
+          allowed_bots: yangbingyibot-ai
+          github_token: ${{ steps.app-token.outputs.token }}
           additional_permissions: |
             actions: read
           claude_args: '--model claude-opus-5 --max-turns 50 --allowedTools "Read,Glob,Grep,Write,Edit,Bash(gh issue:*),Bash(gh search:*),Bash(gh pr:*),Bash(gh label:*),Bash(git:*),Bash(npm run check),Bash(npm test),Bash(npm run cf-typegen)"'

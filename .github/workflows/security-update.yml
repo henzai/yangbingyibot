@@ -24,6 +24,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Create GitHub App token
+        uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: Iv23libN3MTbft7uQPjt
+          private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -37,12 +44,12 @@ jobs:
         id: update
         run: node tools/security-update/update.ts "$RUNNER_TEMP"
 
-      # GITHUB_TOKEN で push / merge すると CI とデプロイが起動しないため PAT を使う。
+      # GITHUB_TOKEN で push / merge すると CI とデプロイが起動しないため、GitHub App のトークンを使う。
       - name: Open pull request
         if: steps.update.outputs.changed == 'true'
         id: pr
         env:
-          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
           title="fix(deps): update vulnerable npm packages"
@@ -74,7 +81,7 @@ jobs:
         if: steps.update.outputs.changed == 'true'
         id: merge
         env:
-          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           NUMBER: ${{ steps.pr.outputs.number }}
           SHA: ${{ steps.pr.outputs.sha }}
         run: |
