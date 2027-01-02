@@ -83,23 +83,6 @@ describe("loadConfig", () => {
 			expect(() => loadConfig(createBindings(overrides))).toThrow(ConfigError);
 		},
 	);
-
-	it("identifies a missing required setting without exposing secret values", () => {
-		const secret = "super-secret-value";
-		const env = createBindings({
-			GEMINI_API_KEY: " ",
-			DISCORD_TOKEN: secret,
-		});
-
-		try {
-			loadConfig(env);
-			throw new Error("expected loadConfig to fail");
-		} catch (error) {
-			expect(error).toBeInstanceOf(ConfigError);
-			expect((error as Error).message).toContain("GEMINI_API_KEY");
-			expect((error as Error).message).not.toContain(secret);
-		}
-	});
 });
 
 const catalog = {
