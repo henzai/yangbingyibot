@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findWeakening } from "./guard";
+import { countTableRows, findWeakening } from "./guard";
 
 const path = "src/a.test.ts";
 const two = `it("a", () => { expect(1).toBe(1); });
@@ -61,6 +61,21 @@ describe("findWeakening", () => {
 		);
 	});
 
+	it("reports tests disabled through options", () => {
+		const before = 'describe("a", () => {});';
+		const change = (after: string) => findWeakening([{ path, before, after }]);
+		expect(change('describe("a", { skip: true }, () => {});')).toHaveLength(1);
+		expect(change('describe("a", { skip: false }, () => {});')).toEqual([]);
+	});
+
+	it("reports removed table rows", () => {
+		const table = (rows: string) =>
+			`it.each([${rows}])("x", (v) => { expect(v).toBe(1); });`;
+		expect(
+			findWeakening([{ path, before: table("1, 2"), after: table("1") }]),
+		).toEqual([`${path}: 表形式テストの行が2件から1件に減少`]);
+	});
+
 	it("reports code excluded from coverage", () => {
 		const after = "/* istanbul ignore next */\nexport const a = 1;";
 		expect(findWeakening([{ path: "src/a.ts", before: "", after }])).toEqual([
@@ -77,6 +92,20 @@ describe("findWeakening", () => {
 		expect(
 			findWeakening([{ path: file, before: "a", after: "b" }]),
 		).toHaveLength(1);
+	});
+
+	it("accepts action updates in the guard workflow", () => {
+		const workflow = (version: string) =>
+			`      - uses: actions/checkout@${version}\n`;
+		expect(
+			findWeakening([
+				{
+					path: ".github/workflows/test-guard.yml",
+					before: workflow("v7"),
+					after: workflow("v8"),
+				},
+			]),
+		).toEqual([]);
 	});
 
 	it("reports npm script changes but not dependency updates", () => {
@@ -103,5 +132,20 @@ describe("findWeakening", () => {
 			]);
 		expect(change(ci("v8", "npm test"))).toEqual([]);
 		expect(change(ci("v7", "true"))).toHaveLength(1);
+	});
+});
+
+describe("countTableRows", () => {
+	it.each([
+		["it.each([])", 0],
+		["it.each([1, 2, 3])", 3],
+		["it.each([1, 2,])", 2],
+		["it.each([[1, 2], { a: [3, 4] }, f(5, 6)])", 3],
+		[`it.each(['a,]', "b\\",", \`c,\`])`, 3],
+		["it.each([\n1, // one, two]\n2,\n])", 2],
+		["it.each([1])('a'); it.for([2, 3])('b')", 3],
+		["it.each(table)", 0],
+	])("counts %s", (source, expected) => {
+		expect(countTableRows(source)).toBe(expected);
 	});
 });

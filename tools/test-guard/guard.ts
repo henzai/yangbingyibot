@@ -5,12 +5,15 @@ import { spawnSync } from "node:child_process";
 /** `before` or `after` is undefined when the file is added or deleted. */
 export type FileChange = { path: string; before?: string; after?: string };
 
-const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
+// Matches the `include` globs of the Vitest configs: other names never run.
+const TEST_FILE = /^(?:src|tools)\/.*\.test\.ts$/;
 const TEST_CALL =
 	/(?<![\w$.])(?:it|test)(?:\.(?:each|for|concurrent|sequential))*\s*[(<`]/g;
 const ASSERTION = /(?<![\w$.])expect(?:\.(?:soft|poll))?\s*\(/g;
 const DISABLED_TEST =
 	/(?<![\w$.])(?:(?:it|test|describe|suite)(?:\.\w+)*\.(?:skip|skipIf|runIf|todo|fails|only)\b|(?:xit|xtest|xdescribe)\s*\(|(?:ctx|context)\.skip\s*\()/g;
+// Vitest also accepts these as options: it("name", { skip: true }, fn).
+const DISABLING_OPTION = /\b(?:skip|only|todo|fails)\s*:(?!\s*false\b)/g;
 const COVERAGE_IGNORE = /(?:istanbul|v8|c8)\s+ignore/g;
 
 /** Files that decide which tests run and how strictly they are judged. */
@@ -27,6 +30,34 @@ const withoutComments = (source: string) =>
 const count = (source: string | undefined, pattern: RegExp) =>
 	source?.match(pattern)?.length ?? 0;
 
+/** Counts the rows of literal `.each([...])` and `.for([...])` tables. */
+export function countTableRows(source: string | undefined): number {
+	let rows = 0;
+	for (const match of source?.matchAll(/\.(?:each|for)\s*\(\s*\[/g) ?? []) {
+		let depth = 1;
+		let hasContent = false;
+		// Strings are skipped so that their brackets and commas are not counted.
+		const tokens = (source as string)
+			.slice(match.index + match[0].length)
+			.matchAll(
+				/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*|\S/g,
+			);
+		for (const [token] of tokens) {
+			if (token.startsWith("//")) continue;
+			if (/^[\])}]$/.test(token) && --depth === 0) break;
+			if (depth === 1 && token === ",") {
+				if (hasContent) rows++;
+				hasContent = false;
+				continue;
+			}
+			if (/^[[({]$/.test(token)) depth++;
+			hasContent = true;
+		}
+		if (hasContent) rows++;
+	}
+	return rows;
+}
+
 function packageScripts(json: string | undefined): string {
 	try {
 		return JSON.stringify(JSON.parse(json ?? "{}").scripts ?? {});
@@ -42,7 +73,10 @@ const withoutActionVersions = (workflow: string | undefined) =>
 export function findWeakening(changes: FileChange[]): string[] {
 	return changes.flatMap(({ path, before, after }) => {
 		const findings: string[] = [];
-		if (GUARD_FILES.some((pattern) => pattern.test(path))) {
+		if (
+			GUARD_FILES.some((pattern) => pattern.test(path)) &&
+			withoutActionVersions(before) !== withoutActionVersions(after)
+		) {
 			findings.push(`${path}: テストの合格基準を決めるファイルを変更`);
 		}
 		if (
@@ -73,7 +107,20 @@ export function findWeakening(changes: FileChange[]): string[] {
 				if (to < from)
 					findings.push(`${path}: ${label}が${from}件から${to}件に減少`);
 			}
-			if (count(current, DISABLED_TEST) > count(old, DISABLED_TEST)) {
+			const oldRows = countTableRows(old);
+			const rows = countTableRows(current);
+			// Removing a whole test also removes its rows; report that once.
+			if (
+				rows < oldRows &&
+				count(current, TEST_CALL) >= count(old, TEST_CALL)
+			) {
+				findings.push(
+					`${path}: 表形式テストの行が${oldRows}件から${rows}件に減少`,
+				);
+			}
+			const disabled = (source: string | undefined) =>
+				count(source, DISABLED_TEST) + count(source, DISABLING_OPTION);
+			if (disabled(current) > disabled(old)) {
 				findings.push(`${path}: 実行されないテスト（skip、onlyなど）を追加`);
 			}
 		} else if (
