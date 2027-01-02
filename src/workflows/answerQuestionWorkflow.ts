@@ -2,6 +2,7 @@ import {
 	WorkflowEntrypoint,
 	type WorkflowEvent,
 	type WorkflowStep,
+	type WorkflowStepConfig,
 } from "cloudflare:workers";
 import { createDiscordWebhookClient } from "../clients/discord";
 import { createGitHubIssueClient, type ErrorReport } from "../clients/github";
@@ -585,6 +586,41 @@ export async function reportErrorToGitHub(
 	}
 }
 
+/**
+ * Retry and timeout for every step, keyed by persisted step name.
+ * Cloudflare's defaults (5 retries from 10 seconds, doubling) would leave the
+ * user waiting for about five minutes, so no step may rely on them.
+ * Renaming a key breaks replay of in-flight Workflows.
+ */
+const STEP_CONFIG = {
+	// The Sheets client already retries each request, so retry the step once.
+	getSheetData: {
+		retries: { limit: 1, delay: "2 seconds", backoff: "constant" },
+		timeout: "60 seconds",
+	},
+	getHistory: {
+		retries: { limit: 1, delay: "1 second", backoff: "constant" },
+		timeout: "30 seconds",
+	},
+	// Never retry: a retry would regenerate an answer the user already sees.
+	streamGeminiAndEditDiscord: {
+		retries: { limit: 0, delay: "1 second", backoff: "exponential" },
+		timeout: "120 seconds",
+	},
+	// The next two steps return failures instead of throwing. Their retry only
+	// covers a timed-out or interrupted attempt, not a failed write or delivery.
+	saveHistory: {
+		retries: { limit: 1, delay: "1 second", backoff: "constant" },
+		timeout: "30 seconds",
+	},
+	sendErrorResponse: {
+		retries: { limit: 1, delay: "1 second", backoff: "constant" },
+		timeout: "60 seconds",
+	},
+} as const satisfies Record<string, WorkflowStepConfig>;
+
+type WorkflowStepName = keyof typeof STEP_CONFIG;
+
 // Workflow class
 export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 	Bindings,
@@ -607,6 +643,7 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 		const workflowStartTime = Date.now();
 		let stepCount = 0;
 		let fromCache = false;
+		let currentStep: WorkflowStepName = "getSheetData";
 		const latency: Omit<
 			RequestLatencyMetricData,
 			"requestId" | "success" | "fromCache" | "totalMs"
@@ -637,12 +674,16 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 		try {
 			// Step 1: Get sheet data
 			const sheetDataStartTime = Date.now();
-			const sheetData = await step.do("getSheetData", async () => {
-				return getSheetDataStep(
-					this.env,
-					log.withContext({ step: "getSheetData" }),
-				);
-			});
+			const sheetData = await step.do(
+				"getSheetData",
+				STEP_CONFIG.getSheetData,
+				async () => {
+					return getSheetDataStep(
+						this.env,
+						log.withContext({ step: "getSheetData" }),
+					);
+				},
+			);
 			stepCount++;
 			fromCache = sheetData.fromCache;
 
@@ -668,19 +709,25 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 			}
 
 			// Step 2: Get conversation history
+			currentStep = "getHistory";
 			const historyStartTime = Date.now();
-			const historyOutput = await step.do("getHistory", async () => {
-				return getHistoryStep(
-					this.env,
-					conversationKey,
-					log.withContext({ step: "getHistory" }),
-				);
-			});
+			const historyOutput = await step.do(
+				"getHistory",
+				STEP_CONFIG.getHistory,
+				async () => {
+					return getHistoryStep(
+						this.env,
+						conversationKey,
+						log.withContext({ step: "getHistory" }),
+					);
+				},
+			);
 			stepCount++;
 			latency.historyMs = Date.now() - historyStartTime;
 
 			// Step 3: Stream the selected LLM and progressively edit Discord.
 			// Keep the persisted Gemini-era step ID to avoid replaying completed calls.
+			currentStep = "streamGeminiAndEditDiscord";
 			const llmStartTime = Date.now();
 			let llmSuccess = false;
 			let llmUsage: StreamingLlmOutput["usage"] = null;
@@ -689,14 +736,7 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 			try {
 				streamResult = await step.do(
 					"streamGeminiAndEditDiscord",
-					{
-						retries: {
-							limit: 0,
-							delay: "1 second",
-							backoff: "exponential",
-						},
-						timeout: "120 seconds",
-					},
+					STEP_CONFIG.streamGeminiAndEditDiscord,
 					async () => {
 						return streamLlmWithDiscordEditsStep(
 							this.env,
@@ -780,8 +820,9 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 			});
 
 			// Step 4: Save history
+			currentStep = "saveHistory";
 			const saveHistoryStartTime = Date.now();
-			await step.do("saveHistory", async () => {
+			await step.do("saveHistory", STEP_CONFIG.saveHistory, async () => {
 				return saveHistoryStep(
 					this.env,
 					conversationKey,
@@ -812,6 +853,7 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 			const userMessage = getUserMessage(error);
 			const failureDurationMs = Date.now() - workflowStartTime;
 			log.error("Workflow error", {
+				step: currentStep,
 				...getExternalErrorLogContext(error),
 				durationMs: failureDurationMs,
 			});
@@ -832,6 +874,7 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 				this.env,
 				{
 					errorMessage,
+					step: currentStep,
 					requestId,
 					workflowId: event.instanceId,
 					durationMs: failureDurationMs,
@@ -844,6 +887,7 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 			const discordErrorStartTime = Date.now();
 			const discordErrorResult = await step.do(
 				"sendErrorResponse",
+				STEP_CONFIG.sendErrorResponse,
 				async () => {
 					return sendDiscordResponseStep(
 						this.env,
