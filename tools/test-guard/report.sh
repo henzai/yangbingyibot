@@ -20,9 +20,11 @@ echo "$report" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 case "$status" in
 0) publish success "テストを弱める変更なし" ;;
 2)
-	# An approval names the commit, so it never covers later commits.
+	# An approval names the commit, so it never covers later commits. Anyone with
+	# write access can edit the owner's comments, so edited ones do not count.
 	approvals=$(gh api --paginate "$repo/issues/$NUMBER/comments" --jq "
-		.[] | select(.user.login == \"${GITHUB_REPOSITORY%%/*}\") | .body
+		.[] | select(.user.login == \"${GITHUB_REPOSITORY%%/*}\")
+		| select(.created_at == .updated_at) | .body
 		| capture(\"^/approve-test-change (?<sha>[0-9a-f]{7,40})\\\\s*\$\").sha
 		| . as \$approved | select(\"$sha\" | startswith(\$approved))")
 	if [ -n "$approvals" ]; then
