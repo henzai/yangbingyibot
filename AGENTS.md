@@ -200,8 +200,10 @@ other.
   excluded from coverage, or when the files that define the checks change.
 - When it fails, restore the tests. If the reduction is intended, such as
   removing a feature, explain it to the user in plain Japanese: which behavior
-  is no longer tested and why. Add the `test-change-approved` label only after
-  the user explicitly approves that explanation. New commits withdraw it.
+  is no longer tested and why. Only after the user explicitly approves that
+  explanation, comment `/approve-test-change <head commit SHA>` on the pull
+  request from the repository owner's account. New commits need new approval.
+- The guard runs from `main`, so changes to it take effect after merging.
 - The guard does not notice an assertion that became less strict without
   reducing the count. Point out such changes in the pull request description.
 
