@@ -168,7 +168,8 @@ other.
 ## Pull requests and release verification
 
 - Create a draft pull request when the task has no existing pull request.
-- Monitor the PR checks for `test`, `build`, `typecheck`, and `lint`. Diagnose
+- Monitor the PR checks for `test`, `build`, `typecheck`, `lint`, and
+  `test-guard`. Diagnose
   failures, apply scoped fixes, rerun `npm run verify`, and push the fixes.
 - After all required checks pass, mark the pull request ready and summarize the
   changes, verification results, and remaining risks.
@@ -190,6 +191,20 @@ other.
   `main` CI run and its `deploy` job, and state in the summary that the checks
   were skipped and why.
 
+## Test guard
+
+- `npm test` fails when coverage of `src/` drops below the thresholds in
+  `vitest.config.mts`. Add tests instead of lowering the thresholds.
+- The `test-guard` check compares a pull request with `main`. It fails when a
+  test file has fewer tests or assertions, when tests are skipped, when code is
+  excluded from coverage, or when the files that define the checks change.
+- When it fails, restore the tests. If the reduction is intended, such as
+  removing a feature, explain it to the user in plain Japanese: which behavior
+  is no longer tested and why. Add the `test-change-approved` label only after
+  the user explicitly approves that explanation. New commits withdraw it.
+- The guard does not notice an assertion that became less strict without
+  reducing the count. Point out such changes in the pull request description.
+
 ## Deploy guard
 
 - The `deploy` job runs `tools/deploy-guard/deploy.ts`. It deploys, confirms
@@ -207,7 +222,7 @@ other.
 - `.github/workflows/security-update.yml` runs daily. It updates packages that
   `npm audit` reports, within the `package.json` ranges, through a pull request
   from `security/npm-audit`. It squash merges after `test`, `build`,
-  `typecheck`, and `lint` all succeed, then checks the deployment and the
+  `typecheck`, `lint`, and `test-guard` all succeed, then checks the deployment and the
   Worker root endpoint.
 - It reports failures and vulnerabilities it cannot fix in one Issue labeled
   `security-update`, and closes that Issue when nothing remains. It does not
