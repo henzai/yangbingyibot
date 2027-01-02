@@ -233,16 +233,21 @@ other.
 
 - `npm test` fails when coverage of `src/` drops below the thresholds in
   `vitest.config.mts`. Add tests instead of lowering the thresholds.
-- The `test-guard` check compares a pull request with `main`. It fails when a
-  test file has fewer tests or assertions, when tests are skipped, when code is
-  excluded from coverage, or when the files that define the checks change.
-- When it fails, restore the tests. If the reduction is intended, such as
-  removing a feature, explain it to the user in plain Japanese: which behavior
-  is no longer tested and why. The user approves it by commenting
-  `/approve-test-change <head commit SHA>` on the pull request. Agents never
-  post this comment. The approval stays valid when later commits only merge
-  `main` without conflicts. Any other new commit, including a rebase, needs new
-  approval.
+- `test-guard` compares a pull request with `main`. Fewer tests, assertions or
+  table rows, skipped tests, coverage exclusions and changes to the checks
+  trigger review. With no findings the check passes without calling AI.
+- For same-repository PRs to `main` by the owner or bots trusted in `claude.yml`,
+  Claude Sonnet reviews the findings and Git diff without tools. Every finding
+  needs a reasoned approval for this head. Read the Japanese reasons in the
+  Test Guard run summary. Do not request a comment when the check passes.
+- If blocked, restore lost protection first. AI errors, incomplete responses,
+  binary or oversized patches (over 120,000 bytes) and untrusted PRs never
+  grant automatic approval. Rerun Test Guard for a transient error. If an
+  exception is necessary, explain in plain Japanese which behavior loses
+  coverage and why, or why the review could not confirm equivalent protection.
+  Only the owner may comment `/approve-test-change <head commit SHA>` on the PR.
+  Agents never post it. Only manual approvals carry over when later commits
+  solely merge `main` without conflicts.
 - The guard runs from `main`, so changes to it take effect after merging.
 - The guard does not notice an assertion that became less strict without
   reducing the count. Point out such changes in the pull request description.
