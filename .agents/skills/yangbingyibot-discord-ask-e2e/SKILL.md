@@ -1,6 +1,6 @@
 ---
 name: yangbingyibot-discord-ask-e2e
-description: Run the production Discord `/ask` end-to-end check for yangbingyibot using locally configured Discord and source-spreadsheet URLs with the user's Chrome session. Use after a production deployment, when verifying Discord interaction handling, or when the user asks to test `/ask`, the Discord bot, or the deployed Worker end to end.
+description: Run the production Discord `/ask` end-to-end check for yangbingyibot using locally configured Discord and source-spreadsheet URLs with the user's Chrome session. Use when the post-merge plan selects Discord, when verifying Discord interaction handling, or when the user asks to test `/ask`, the Discord bot, or the deployed Worker end to end.
 ---
 
 # Yangbingyibot Discord `/ask` E2E
@@ -22,10 +22,11 @@ The parent delegates this workflow to a `gpt-6-luna` sub-agent with reasoning
 effort `medium`, then reviews its evidence and reports the outcome. If you are
 already that verifier, execute the check yourself rather than delegating again.
 
-Pass the verifier the approved release/check scope, revision/version, this skill,
-local configuration path, and any existing submission or login-handoff record.
+Pass the verifier the approved scope, target revision, this skill, the local
+configuration path and any submission or login-handoff record. For a release,
+the parent supplies the live version after the guarded deploy succeeds.
 Only that verifier owns the browser preparation and single submission for the
-check; the parent must not send a parallel check. Report login or other blockers
+check. The parent must not send a parallel check. Report login or other blockers
 to the parent, reusing an existing user prompt instead of asking again. Preserve
 the standing-authorization limits below.
 
@@ -45,7 +46,9 @@ question would disclose sensitive content, or an additional submission is
 needed, stop and obtain specific authorization for that action. Preserve any
 narrower instruction from the user, such as preparing without sending.
 
-Check the release/check record for an existing submission before sending. A
+Use the same ignored `.agents/local/discord-ask-checks.jsonl` beside the local
+configuration across handoffs and worktrees. Check for an existing submission
+for this release or explicit check before preparing and again before sending. A
 pending, failed, or timed-out submission is not permission to retry. Record the
 submission time, release version, and outcome so a later session can avoid a
 duplicate. Merge, deployment, rollback, spreadsheet edits, and other external
@@ -54,8 +57,8 @@ writes require their own authorization.
 ## Local configuration
 
 Read `.agents/local/yangbingyibot-discord-ask-e2e.json` from the repository
-root. The `.agents/local/` directory is ignored by Git; this file is local to
-the checkout and must never be committed. It contains:
+root (use the parent-supplied absolute path in a linked worktree). Git ignores
+`.agents/local/`. Never commit this file. It contains these fields.
 
 ```json
 {
@@ -70,79 +73,62 @@ Do not print the configuration contents or include either URL in responses,
 logs, patches, commits, or pull-request text. If the file or a required field is
 missing, stop and ask the user to configure it locally.
 
-## Test question
+## Prepare once (read-only)
 
-Use a user-supplied question when one is provided. Otherwise:
+For an approved release that needs Discord, start during `main` CI. For a
+standalone E2E request, proceed directly through both phases. Keep the same
+verifier, tabs and expected facts across phases. Never send during preparation.
 
-1. Open `sourceSpreadsheetUrl` in the user's authenticated Chrome session. Use
-   a read-only export of the referenced sheet when available; otherwise inspect
-   it in Google Sheets. Never edit the spreadsheet.
-2. Select a row with a populated member name, nickname, and nickname-origin
-   value. Avoid missing/error values and sensitive, sexual, or derogatory test
-   content.
-3. Prefer a candidate that does not appear in the recent visible messages in
-   the configured Discord test channel.
-4. Create a concise Japanese question asking for the member's name and the
-   nickname's origin in one sentence. Record the expected name and origin from
-   the source before submitting the command.
+1. Follow the Chrome control skill, load the configuration and connect to the
+   user's Chrome session named `🧪 Discord /ask E2E`.
+2. Reacquire the recorded agent-created E2E tab from the current tab inventory
+   or open `discordChannelUrl` in a new tab. Use other live Discord tabs only
+   at the user's request. Verify the intended account, visible server and
+   channel against configuration, and an empty composer. For reuse, confirm a
+   fresh read-only server operation succeeds. A cached view is insufficient.
+3. A new tab can request login while the recorded tab still works. If neither
+   is usable, stop before credential entry and hand off login to the user via
+   the parent. Reuse any pending handoff. Never copy cookies or tokens.
+4. Use the user's question if supplied and look up only missing expected facts.
+   Otherwise read `sourceSpreadsheetUrl` once in authenticated Chrome, preferring
+   a read-only export or a small visible range in Sheets. Never edit it. Pick
+   a safe row with a member name, nickname and origin, preferring a nickname
+   absent from recent visible messages. No history search is needed. Skip
+   missing, error, sensitive, sexual or derogatory content. Ask for the name
+   and origin in one concise Japanese sentence. Record both expected facts
+   before sending.
+5. Stop if no safe, verifiable case is available. No fixed fallback, secrets,
+   credentials, personal data or production diagnostics in questions.
 
-Do not use a fixed fallback question. If no safe, verifiable row is available,
-stop and report that the source did not provide a suitable test case.
+## Submit once and verify
 
-Do not include secrets, credentials, personal data, or production diagnostics
-in the test question.
-
-## Workflow
-
-1. Read and follow the Chrome control skill before browser work.
-2. Load the local configuration and derive the test question and expected facts
-   as described above.
-3. Connect to the user's Chrome session and name the browser session
-   `🧪 Discord /ask E2E`.
-4. Prefer an existing agent-created E2E tab for the configured channel when its
-   handoff record identifies the browser and tab. Reacquire it through the
-   Chrome skill's current tab inventory and verify the account, server,
-   channel, and empty composer. Confirm a fresh read-only server operation
-   succeeds; a cached channel view alone does not establish authentication.
-   Keep one verifier as its owner. Otherwise open `discordChannelUrl` in a new
-   Chrome tab. Reuse other live Discord tabs only at the user's request.
-5. A new tab can request login while an existing E2E tab remains usable; do not
-   conclude that the whole account session has expired. If no verified E2E tab
-   is usable, stop before credential entry and ask the user to complete login
-   in Chrome, reusing any pending login handoff. Never copy cookies or tokens.
-   Continue after the user confirms login.
-6. Verify the visible server and channel match `expectedDiscordServer` and
-   `expectedDiscordChannel`, and the signed-in account is the intended account.
-7. In the message composer:
-   - Enter `/ask`.
-   - Select the `/ask` command whose question option is described as
-     `Ask 433 a question` and whose application is `sushanshan`.
-   - Enter the test question in the `question` option.
-8. Announce the exact channel, command, and question. Apply the standing
-   authorization above; ask only when the action is outside that scope. Preserve
-   the prepared tab as a handoff if waiting for user input.
-9. Immediately before submitting, verify the account, channel, application,
-   command, and question are still correct. With authorization established,
-   press Enter once.
-10. Confirm that the submitted question appears in the channel.
-11. Wait for the `sushanshan` application response. Use targeted DOM checks
-    around the submitted question rather than repeatedly dumping the entire
-    message history.
-12. Classify the result:
-    - **PASS**: the application posts a non-empty answer for the submitted
-      question, the answer matches the expected source facts, and Discord does
-      not show
-      `アプリケーションが応答しませんでした`.
-    - **FAIL — interaction timeout**: Discord shows
-      `アプリケーションが応答しませんでした`.
-    - **FAIL — response error**: the application responds with an explicit
-      error or never produces an answer within 60 seconds.
-13. Report the channel, question, PASS/FAIL status, visible answer or error, and
-    the observed timestamp. Do not expose configured URLs or claim success from
-    request submission alone.
-14. Finalize Chrome as the last browser action:
-    - Keep a completed result tab as `deliverable`.
-    - Keep a login, confirmation, or other unfinished tab as `handoff`.
+1. For a release, wait for the parent's confirmation of the successful guarded
+   deployment of the intended revision and its live version. Cancel if the
+   release failed, rolled back or was superseded. Resume the prepared tab.
+2. Enter `/ask` and select the `sushanshan` command with option description
+   `Ask 433 a question`. Fill the `question` option. Announce the exact
+   channel, command and question. Apply the standing authorization above.
+3. Stop if the record already shows an attempt for this release or check.
+   Otherwise append a pending entry with the check ID, revision,
+   version, time and browser/tab IDs before sending. Immediately verify the
+   intended account, server, channel, application, command and question, then
+   press Enter once. Keep only local check metadata in the record, never
+   source data, URLs, questions, answers or credentials.
+4. Confirm the new question appears. Watch its associated `sushanshan`
+   response with a targeted DOM check. Stop on a final answer or explicit
+   error. The 60 seconds from submission are a ceiling. Progress edits and
+   older replies do not count.
+   - **PASS** requires a non-empty final answer matching the expected facts
+     with no Discord timeout.
+   - **FAIL — interaction timeout** if Discord shows
+     `アプリケーションが応答しませんでした`.
+   - **FAIL — response error** for an explicit error or no answer by the deadline.
+   - **FAIL — answer mismatch** for a final answer missing or contradicting
+     the expected facts.
+5. Append the outcome with check ID, submission time, revision, version and tab IDs.
+   Report channel, question, result, visible answer or error and timestamp.
+   Omit configured URLs. As the last browser action, keep a completed result
+   tab as `deliverable` or an unfinished tab as `handoff`.
 
 ## Failure handling
 

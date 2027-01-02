@@ -70,9 +70,8 @@ development.
   per-skill symlinks in `.claude/skills/`.
 - Use the `yangbingyibot-discord-ask-e2e` skill (`$yangbingyibot-discord-ask-e2e`
   in Codex, `/yangbingyibot-discord-ask-e2e` in Claude Code) for the production
-  Discord `/ask` end-to-end check after a deployment that changes runtime files
-  (see "Pull requests and release verification") or whenever the user asks to
-  verify the deployed Discord interaction flow.
+  Discord `/ask` end-to-end check when selected below or whenever the user asks
+  to verify the deployed Discord interaction flow.
 - Follow the skill's authenticated Chrome and `#test` workflow. Do not
   substitute a fabricated Interaction request, plain Discord message, bot-token
   command invocation, or Discord user-token/internal API call.
@@ -152,7 +151,7 @@ other.
   `codex exec -m gpt-6-luna -c model_reasoning_effort="medium" "<brief>"` so
   the model rule below still applies.
 
-- Delegate runtime checks, including production root/log/health checks and
+- Delegate runtime checks, including production logs, scheduled health and
   Discord `/ask` E2E, to a sub-agent using `gpt-6-luna` with reasoning effort
   `medium`. The parent agent owns implementation, release actions, and review
   of the verification evidence.
@@ -175,21 +174,37 @@ other.
   changes, verification results, and remaining risks.
 - Use squash merge unless the user requests another strategy. Monitor the
   `main` CI run and its Cloudflare `deploy` job to completion.
-- After deployment, verify the Worker root endpoint returns HTTP 200, inspect
-  Cloudflare logs for new startup or request errors, and, when an authenticated
-  test channel is available, run one Discord `/ask` end-to-end check.
-- Confirm the next scheduled health check reports no KV, Gemini, or Google
-  service-account failure. Ask before any production rollback or other
-  destructive recovery action. The only exception is the automatic rollback
-  described in "Deploy guard".
-- Skip the post-deployment runtime checks above (root endpoint, Cloudflare
-  logs, Discord `/ask`, and scheduled health check) when the merged diff
-  touches no runtime files, because the redeployed Worker is identical.
-  Runtime files are `src/`, `wrangler.toml`, `package.json`,
-  `package-lock.json`, and `.github/workflows/`; changes limited to files such
-  as `*.md`, `docs/`, `.agents/`, or `.claude/` qualify. Still monitor the
-  `main` CI run and its `deploy` job, and state in the summary that the checks
-  were skipped and why.
+
+### Post-merge checks
+
+1. While `main` CI runs, use
+   `node tools/release-checks/plan.ts <previous-live-sha> <merged-sha>` with
+   full commit SHAs. Compare with the last successful production deployment,
+   including intervening failed or skipped releases. If the baseline or plan
+   is uncertain, run all checks. Explicit user requests always take precedence.
+2. The plan selects Discord for answer changes and scheduled health for
+   `src/health.ts`. Shared code, dependencies, deployment inputs and unknown
+   paths require both. Tests, docs and known unrelated automation alone need
+   neither. Keep the path lists current when changing imports or build inputs.
+   If `discord` is true, the assigned verifier can prepare the question and
+   check login during CI. No submission until the parent confirms deployment.
+3. Require successful guarded deployment of the target SHA. Its three consecutive
+   probes already verify HTTP 200 from the new version and forged-signature
+   rejection. Do not repeat the root check. On failure, rollback, missing guard
+   evidence or a superseding release, stop before sending and report the issue.
+4. Run the selected checks concurrently for the deployed version.
+   - `discord` — run the skill once if authenticated, using the prepared session.
+   - `scheduled` — confirm the first scheduled run on that version passes KV,
+     configured LLM targets and Google service-account checks. Look for an
+     existing result since activation before waiting for the next five-minute
+     boundary. Missing evidence is unverified. When false, leave routine cron
+     monitoring running without waiting for a tick.
+   - `logs` — inspect Cloudflare logs from activation for new startup and request
+     errors. Include the interaction and scheduled result when applicable.
+     Reuse the same log window for both. Exclude the guard's expected 401s.
+5. Report the revision, evidence, blocked checks and reasons for skips. Ask
+   before any production rollback or destructive recovery outside the automatic
+   rollback described in "Deploy guard".
 
 ## GitHub identity for agents
 
