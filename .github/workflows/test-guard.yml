@@ -1,0 +1,56 @@
+name: Test Guard
+
+# pull_request_target runs this workflow and the guard from main, so a pull
+# request cannot change its own judge. Never check out or run the pull request's
+# code here; the guard only reads its Git objects.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  LABEL: test-change-approved
+
+jobs:
+  test-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Withdraw approval after new commits
+        if: github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, env.LABEL)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$NUMBER" --remove-label "$LABEL"
+      - name: Detect weakened tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin "refs/pull/$NUMBER/head"
+          status=0
+          node tools/test-guard/guard.ts HEAD "$HEAD_SHA" > "$RUNNER_TEMP/report.md" || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/report.md"
+          [ "$status" -ne 0 ] || exit 0
+          # Only a reported weakening can be approved, not a guard failure.
+          if [ "$status" -eq 2 ] && gh pr view "$NUMBER" --json labels --jq '.labels[].name' | grep -qxF "$LABEL"; then
+            echo "承認済み（$LABEL ラベル）" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error::テストを弱める可能性があります。内容を確認し、問題なければ $LABEL ラベルを付けてください。"
+          exit 1

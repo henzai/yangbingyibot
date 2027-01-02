@@ -1,0 +1,152 @@
+// Reports changes that weaken the tests between two commits. It only reads Git
+// objects and never runs code from the commits it compares.
+import { spawnSync } from "node:child_process";
+
+/** `before` or `after` is undefined when the file is added or deleted. */
+export type FileChange = { path: string; before?: string; after?: string };
+
+const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
+const TEST_CALL =
+	/(?<![\w$.])(?:it|test)(?:\.(?:each|for|concurrent|sequential))*\s*[(<`]/g;
+const ASSERTION = /(?<![\w$.])expect(?:\.(?:soft|poll))?\s*\(/g;
+const DISABLED_TEST =
+	/(?<![\w$.])(?:(?:it|test|describe|suite)(?:\.\w+)*\.(?:skip|skipIf|runIf|todo|fails|only)\b|(?:xit|xtest|xdescribe)\s*\(|(?:ctx|context)\.skip\s*\()/g;
+const COVERAGE_IGNORE = /(?:istanbul|v8|c8)\s+ignore/g;
+
+/** Files that decide which tests run and how strictly they are judged. */
+const GUARD_FILES = [
+	/^vitest\.[^/]*config\.[cm]?[jt]s$/,
+	/^vitest\.workspace\.[cm]?[jt]s$/,
+	/^tools\/test-guard\//,
+	/^\.github\/workflows\/test-guard\.yml$/,
+];
+
+const withoutComments = (source: string) =>
+	source.replace(/^\s*\/\*[\s\S]*?\*\//gm, "").replace(/^\s*\/\/.*$/gm, "");
+
+const count = (source: string | undefined, pattern: RegExp) =>
+	source?.match(pattern)?.length ?? 0;
+
+function packageScripts(json: string | undefined): string {
+	try {
+		return JSON.stringify(JSON.parse(json ?? "{}").scripts ?? {});
+	} catch {
+		return "invalid";
+	}
+}
+
+/** Action version updates are routine, so they do not count as a change. */
+const withoutActionVersions = (workflow: string | undefined) =>
+	workflow?.replace(/^(\s*-?\s*uses:\s*[^@\s]+)@.*$/gm, "$1");
+
+export function findWeakening(changes: FileChange[]): string[] {
+	return changes.flatMap(({ path, before, after }) => {
+		const findings: string[] = [];
+		if (GUARD_FILES.some((pattern) => pattern.test(path))) {
+			findings.push(`${path}: テストの合格基準を決めるファイルを変更`);
+		}
+		if (
+			path === "package.json" &&
+			packageScripts(before) !== packageScripts(after)
+		) {
+			findings.push(`${path}: npm scriptsを変更`);
+		}
+		if (
+			path === ".github/workflows/ci.yml" &&
+			withoutActionVersions(before) !== withoutActionVersions(after)
+		) {
+			findings.push(`${path}: CIの内容を変更`);
+		}
+
+		if (TEST_FILE.test(path)) {
+			if (before !== undefined && after === undefined) {
+				return [...findings, `${path}: テストファイルを削除`];
+			}
+			const old = before && withoutComments(before);
+			const current = after && withoutComments(after);
+			for (const [label, pattern] of [
+				["テスト", TEST_CALL],
+				["検証（expect）", ASSERTION],
+			] as const) {
+				const from = count(old, pattern);
+				const to = count(current, pattern);
+				if (to < from)
+					findings.push(`${path}: ${label}が${from}件から${to}件に減少`);
+			}
+			if (count(current, DISABLED_TEST) > count(old, DISABLED_TEST)) {
+				findings.push(`${path}: 実行されないテスト（skip、onlyなど）を追加`);
+			}
+		} else if (
+			/\.[cm]?[jt]sx?$/.test(path) &&
+			count(after, COVERAGE_IGNORE) > count(before, COVERAGE_IGNORE) &&
+			!path.startsWith("tools/test-guard/")
+		) {
+			findings.push(`${path}: カバレッジの除外指定を追加`);
+		}
+		return findings;
+	});
+}
+
+function git(...args: string[]): string {
+	const result = spawnSync("git", args, {
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
+	if (result.status !== 0) {
+		throw new Error(`git ${args[0]} failed: ${result.stderr}`);
+	}
+	return result.stdout;
+}
+
+export function readChanges(base: string, head: string): FileChange[] {
+	const mergeBase = git("merge-base", base, head).trim();
+	const fields = git("diff", "--name-status", "-z", "-M", mergeBase, head)
+		.split("\0")
+		.slice(0, -1);
+	const changes: FileChange[] = [];
+	while (fields.length > 0) {
+		const status = fields.shift() as string;
+		const oldPath = fields.shift() as string;
+		const path = status.startsWith("R") ? (fields.shift() as string) : oldPath;
+		const before =
+			status === "A" ? undefined : git("show", `${mergeBase}:${oldPath}`);
+		const after = status === "D" ? undefined : git("show", `${head}:${path}`);
+		// A file renamed so that it no longer runs or applies counts as deleted.
+		if (
+			path !== oldPath &&
+			isSensitive(oldPath) &&
+			!isSameKind(oldPath, path)
+		) {
+			changes.push({ path: oldPath, before }, { path, after });
+		} else {
+			changes.push({ path, before, after });
+		}
+	}
+	return changes;
+}
+
+const isSensitive = (path: string) =>
+	TEST_FILE.test(path) ||
+	path === "package.json" ||
+	path === ".github/workflows/ci.yml" ||
+	GUARD_FILES.some((pattern) => pattern.test(path));
+
+const isSameKind = (from: string, to: string) =>
+	TEST_FILE.test(from) &&
+	TEST_FILE.test(to) &&
+	/^(src|tools)\//.exec(from)?.[1] === /^(src|tools)\//.exec(to)?.[1];
+
+function main([base, head]: string[]): void {
+	if (!base || !head) throw new Error("Usage: guard.ts <base> <head>");
+	const findings = findWeakening(readChanges(base, head));
+	if (findings.length === 0) {
+		console.log("テストを弱める変更はありません。");
+		return;
+	}
+	console.log("テストを弱める可能性がある変更:");
+	for (const finding of findings) console.log(`- ${finding}`);
+	// Distinct from 1, which Node uses when the guard itself fails.
+	process.exitCode = 2;
+}
+
+if (import.meta.main) main(process.argv.slice(2));

@@ -68,7 +68,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.pr.outputs.sha }}
-        run: tools/security-update/wait-checks.sh "$SHA" test build typecheck lint
+        run: tools/security-update/wait-checks.sh "$SHA" test build typecheck lint test-guard
 
       - name: Merge
         if: steps.update.outputs.changed == 'true'
