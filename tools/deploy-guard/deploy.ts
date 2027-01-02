@@ -7,7 +7,7 @@ export const VERSION_HEADER = "X-Worker-Version";
 
 export type Steps = {
 	/** Version that currently serves all production traffic. */
-	activeVersion: () => string;
+	activeVersion: () => string | Promise<string>;
 	/** Returns false when the deploy command fails. */
 	deploy: () => boolean;
 	rollback: (version: string) => void;
@@ -33,25 +33,32 @@ export function parseActiveVersion(json: string): string {
 
 /** Throws when production is left in a state that needs a human. */
 export async function guardedDeploy(steps: Steps): Promise<Outcome> {
-	const previous = steps.activeVersion();
+	const previous = await steps.activeVersion();
 	steps.log(`Previous version: ${previous}`);
 
 	const deployed = steps.deploy();
 	// A failed deploy can still have activated the new version, for example when
 	// updating triggers fails after the upload.
-	const current = steps.activeVersion();
+	let current: string | undefined;
+	try {
+		current = await steps.activeVersion();
+	} catch (error) {
+		// The new version cannot be verified, so restore the known one.
+		steps.log(`Could not identify the active version: ${error}`);
+	}
 	if (current === previous) {
 		steps.log("The deploy did not activate a new version");
 		return "not-deployed";
 	}
-	steps.log(`New version: ${current}`);
+	steps.log(`New version: ${current ?? "unknown"}`);
 
-	if (deployed && (await steps.isHealthy(current))) return "deployed";
+	if (deployed && current && (await steps.isHealthy(current)))
+		return "deployed";
 
 	steps.log(`Rolling back to ${previous}`);
 	steps.rollback(previous);
 	// The rollback command can exit 0 without rolling back.
-	const restored = steps.activeVersion();
+	const restored = await steps.activeVersion();
 	if (restored !== previous) {
 		throw new Error(`Rollback failed: ${restored} is still active`);
 	}
@@ -110,14 +117,17 @@ export async function waitUntilHealthy(
 	return false;
 }
 
-function activeVersion(): string {
-	const result = spawnSync(
-		"npx",
-		["wrangler", "deployments", "status", "--json"],
-		{ encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
-	);
-	if (result.status !== 0) throw new Error("Could not read active version");
-	return parseActiveVersion(result.stdout);
+async function activeVersion(): Promise<string> {
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		if (attempt > 1) await sleep(3_000);
+		const result = spawnSync(
+			"npx",
+			["wrangler", "deployments", "status", "--json"],
+			{ encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+		);
+		if (result.status === 0) return parseActiveVersion(result.stdout);
+	}
+	throw new Error("Could not read active version");
 }
 
 function run(command: string, args: string[]): boolean {

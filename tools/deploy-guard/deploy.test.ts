@@ -63,6 +63,17 @@ describe("guardedDeploy", () => {
 		expect(steps.rollback).not.toHaveBeenCalled();
 	});
 
+	it("rolls back when the new version cannot be identified", async () => {
+		const { steps, active } = fakeWorker();
+		steps.activeVersion
+			.mockImplementationOnce(() => "old")
+			.mockImplementationOnce(() => {
+				throw new Error("unavailable");
+			});
+		await expect(guardedDeploy(steps)).resolves.toBe("rolled-back");
+		expect(active()).toBe("old");
+	});
+
 	it("does not deploy when the version to restore is unknown", async () => {
 		const { steps } = fakeWorker();
 		steps.activeVersion.mockImplementation(() => {
