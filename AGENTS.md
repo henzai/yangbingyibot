@@ -251,6 +251,17 @@ other.
   `security-update`, and closes that Issue when nothing remains. It does not
   run Discord `/ask` or roll back production.
 
+## Renovate automerge
+
+- Renovate merges minor, patch, and digest updates after CI passes. It also
+  merges major updates of development dependencies, GitHub Actions, `hono`,
+  `discord-interactions`, and `discord-api-types`, 14 days after release.
+- Other major updates need a manual merge: `openai`, `@google/genai`,
+  `google-spreadsheet`, `cloudflare-workers-and-google-oauth`, and Node.js.
+  Tests mock the external APIs, so CI does not show that these packages work.
+- Renovate labels major updates `major-update`. When Claude fixes one, it waits
+  for a manual merge even if CI passes.
+
 ## Renovate watch
 
 - `.github/workflows/renovate-watch.yml` runs daily and lists stalled Renovate

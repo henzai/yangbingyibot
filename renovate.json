@@ -46,6 +46,29 @@
 			"matchManagers": ["github-actions"],
 			"matchPackageNames": ["actions/**"],
 			"separateMajorMinor": false
+		},
+		{
+			"description": "renovate-autofix.yml never merges a major update that Claude changed",
+			"matchUpdateTypes": ["major"],
+			"addLabels": ["major-update"]
+		},
+		{
+			"description": "CI exercises development tools and actions, so their major updates can merge unattended",
+			"matchDepTypes": ["devDependencies", "action"],
+			"matchUpdateTypes": ["major"],
+			"automerge": true,
+			"minimumReleaseAge": "14 days"
+		},
+		{
+			"description": "Tests and the deploy guard cover these. Packages that call external APIs stay manual because tests mock those calls",
+			"matchPackageNames": [
+				"hono",
+				"discord-interactions",
+				"discord-api-types"
+			],
+			"matchUpdateTypes": ["major"],
+			"automerge": true,
+			"minimumReleaseAge": "14 days"
 		}
 	]
 }
