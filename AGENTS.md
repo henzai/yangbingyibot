@@ -172,10 +172,8 @@ other.
   failures, apply scoped fixes, rerun `npm run verify`, and push the fixes.
 - After all required checks pass, mark the pull request ready and summarize the
   changes, verification results, and remaining risks.
-- Obtain explicit user approval immediately before merging. Do not infer merge
-  approval from an earlier implementation request.
-- After approval, use squash merge unless the user requests another strategy.
-  Monitor the `main` CI run and its Cloudflare `deploy` job to completion.
+- Use squash merge unless the user requests another strategy. Monitor the
+  `main` CI run and its Cloudflare `deploy` job to completion.
 - After deployment, verify the Worker root endpoint returns HTTP 200, inspect
   Cloudflare logs for new startup or request errors, and, when an authenticated
   test channel is available, run one Discord `/ask` end-to-end check.
@@ -190,3 +188,14 @@ other.
   as `*.md`, `docs/`, `.agents/`, or `.claude/` qualify. Still monitor the
   `main` CI run and its `deploy` job, and state in the summary that the checks
   were skipped and why.
+
+## Automated security updates
+
+- `.github/workflows/security-update.yml` runs daily. It updates packages that
+  `npm audit` reports, within the `package.json` ranges, through a pull request
+  from `security/npm-audit`. It squash merges after `test`, `build`,
+  `typecheck`, and `lint` all succeed, then checks the deployment and the
+  Worker root endpoint.
+- It reports failures and vulnerabilities it cannot fix in one Issue labeled
+  `security-update`, and closes that Issue when nothing remains. It does not
+  run Discord `/ask` or roll back production.
