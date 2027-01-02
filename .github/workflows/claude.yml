@@ -14,12 +14,15 @@ jobs:
   claude:
     # The App starts Claude only from a comment that begins with @claude, so
     # that Claude's own comments mentioning @claude cannot start a loop.
+    # Claude also reads the issue or pull request text, so its author must be
+    # trusted too: this repository is public and anyone can open one.
     if: |
+      contains(fromJSON('["henzai", "yangbingyibot-ai[bot]", "renovate[bot]", "github-actions[bot]"]'), github.event.issue.user.login || github.event.pull_request.user.login) && (
       (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '@claude ') && github.event.comment.user.login == 'yangbingyibot-ai[bot]') ||
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') && github.event.comment.user.login == 'henzai') ||
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') && github.event.comment.user.login == 'henzai') ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude') && github.event.review.user.login == 'henzai') ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')) && github.event.issue.user.login == 'henzai')
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')) && github.event.issue.user.login == 'henzai'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -28,25 +31,33 @@ jobs:
       actions: read # Required for Claude to read CI results on PRs
     steps:
       - name: Create GitHub App token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         with:
           client-id: Iv23libN3MTbft7uQPjt
           private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
 
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Run Claude Code
         id: claude
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           allowed_bots: yangbingyibot-ai
+          # Leave out comments by anyone else, who could write instructions.
+          include_comments_by_actor: "henzai,yangbingyibot-ai[bot]"
           github_token: ${{ steps.app-token.outputs.token }}
           additional_permissions: |
             actions: read
-          claude_args: '--model claude-opus-5 --max-turns 50 --allowedTools "Read,Glob,Grep,Write,Edit,Bash(gh issue:*),Bash(gh search:*),Bash(gh pr:*),Bash(gh label:*),Bash(git:*),Bash(npm run check),Bash(npm test),Bash(npm run cf-typegen)"'
+          # --setting-sources user ignores .claude/settings.json, which allows
+          # every gh and node command for local sessions.
+          claude_args: >-
+            --model claude-opus-5
+            --max-turns 50
+            --setting-sources user
+            --allowedTools "Read,Glob,Grep,Write,Edit,Bash(gh pr create --draft:*),Bash(gh pr checks:*),Bash(gh run view:*),Bash(git:*),Bash(npm ci),Bash(npm run check),Bash(npm test),Bash(npm run cf-typegen)"

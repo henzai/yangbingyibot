@@ -1,6 +1,11 @@
 {
 	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
-	"extends": ["config:recommended", ":automergeMinor", ":automergeDigest"],
+	"extends": [
+		"config:recommended",
+		":automergeMinor",
+		":automergeDigest",
+		"helpers:pinGitHubActionDigestsToSemver"
+	],
 	"automergeType": "pr",
 	"platformAutomerge": true,
 	"automergeStrategy": "squash",
@@ -9,6 +14,17 @@
 			"description": "Wait before adopting npm releases so compromised versions can be reported and removed",
 			"matchDatasources": ["npm"],
 			"minimumReleaseAge": "3 days"
+		},
+		{
+			"description": "Wait before adopting GitHub Actions releases for the same reason",
+			"matchManagers": ["github-actions"],
+			"minimumReleaseAge": "3 days"
+		},
+		{
+			"description": "Released almost daily, and every merge deploys",
+			"matchManagers": ["github-actions"],
+			"matchPackageNames": ["anthropics/claude-code-action"],
+			"schedule": ["* 0-8 * * 1"]
 		},
 		{
 			"description": "Keep the Cloudflare and Vitest toolchain compatible",
