@@ -4,6 +4,7 @@ import {
 	createDiscordWebhookClient,
 	DiscordWebhookClient,
 	fetchChannelMessages,
+	overwriteCommands,
 } from "./discord";
 
 describe("DiscordWebhookClient", () => {
@@ -250,6 +251,41 @@ describe("DiscordWebhookClient", () => {
 				service: "discord",
 				operation: "read channel messages",
 				status,
+			});
+			expect(error.message).not.toMatch(/secret|bot-token/);
+		});
+	});
+
+	describe("overwriteCommands", () => {
+		it("replaces the global commands with the bot token", async () => {
+			const mockFetch = vi.fn().mockResolvedValue(Response.json([]));
+			globalThis.fetch = mockFetch;
+
+			await overwriteCommands("bot-token", "app-id", [{ name: "ask" }]);
+
+			expect(mockFetch).toHaveBeenCalledExactlyOnceWith(
+				"https://discord.com/api/v10/applications/app-id/commands",
+				expect.objectContaining({
+					method: "PUT",
+					body: '[{"name":"ask"}]',
+					headers: expect.objectContaining({ Authorization: "Bot bot-token" }),
+				}),
+			);
+		});
+
+		it("throws a typed error without the response body", async () => {
+			globalThis.fetch = vi
+				.fn()
+				.mockResolvedValue(new Response("secret", { status: 400 }));
+
+			const error = await overwriteCommands("bot-token", "app-id", []).catch(
+				(caught) => caught,
+			);
+
+			expect(error).toMatchObject({
+				service: "discord",
+				operation: "register commands",
+				status: 400,
 			});
 			expect(error.message).not.toMatch(/secret|bot-token/);
 		});

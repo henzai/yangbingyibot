@@ -13,6 +13,7 @@ Google Sheetsのナレッジベースと設定可能なLLM（未設定時はGoog
 - 質問と回答の履歴（サーバーはチャンネル単位、DMは利用者単位）と、接続先別のシートデータをKVに保持
 - Analytics Engineでメトリクス収集
 - Cronヘルスチェック（5分間隔でKV・選択したLLM・サービスアカウントを監視）
+- スラッシュコマンドの定義が変わったら、Cronで自動登録
 - エラー・障害の自動GitHub Issues報告（重複排除付き）
 
 ## アーキテクチャ
@@ -90,9 +91,11 @@ OpenAIを選ぶ場合は `OPENAI_API_KEY` と明示的な `LLM_MODEL` が必要�
 
 ```bash
 npm install
-npm run register   # Discordにスラッシュコマンドを登録（初回とコマンド定義の変更時のみ）
+npm run register   # Discordにスラッシュコマンドを登録（任意。下記参照）
 npm run dev
 ```
+
+スラッシュコマンドの定義は `src/discord/commands.json` にあります。本番では、定義が変わると5分間隔のCronが自動で登録し直します。
 
 ## 開発
 

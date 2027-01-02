@@ -1,4 +1,4 @@
-const { WEN_COMMAND } = require("./commands.js");
+const commands = require("../src/discord/commands.json");
 const dotenv = require("dotenv");
 
 /**
@@ -30,7 +30,7 @@ const registerCommands = async () => {
 			Authorization: `Bot ${token}`,
 		},
 		method: "PUT",
-		body: JSON.stringify([WEN_COMMAND]),
+		body: JSON.stringify(commands),
 	});
 
 	if (response.ok) {
