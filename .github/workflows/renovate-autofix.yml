@@ -16,7 +16,7 @@ jobs:
       actions: read
     steps:
       - name: Create GitHub App token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         with:
           client-id: Iv23libN3MTbft7uQPjt
@@ -24,7 +24,7 @@ jobs:
 
       - name: Get PR info and check conditions
         id: pr-info
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           script: |
@@ -70,7 +70,7 @@ jobs:
 
       - name: Add auto-fix-attempted label
         if: steps.pr-info.outputs.should_fix == 'true'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           script: |
@@ -101,7 +101,7 @@ jobs:
 
       - name: Post @claude comment to trigger fix
         if: steps.pr-info.outputs.should_fix == 'true'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           script: |
@@ -143,14 +143,14 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Create GitHub App token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         with:
           client-id: Iv23libN3MTbft7uQPjt
           private-key: ${{ secrets.AI_APP_PRIVATE_KEY }}
 
       - name: Merge successfully auto-fixed Renovate PR
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           script: |
