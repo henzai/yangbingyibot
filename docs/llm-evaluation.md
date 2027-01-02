@@ -37,7 +37,7 @@ suite version and a fresh comparison of every candidate.
 
 ## Safe commands
 
-Use Node.js 24. The default command performs validation and prints only the plan:
+Use Node.js 26. The default command performs validation and prints only the plan:
 
 ```bash
 npm run eval:llm
