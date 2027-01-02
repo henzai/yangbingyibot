@@ -40,6 +40,33 @@ describe("DiscordWebhookClient", () => {
 			);
 		});
 
+		it("sends buttons with both edits and new messages", async () => {
+			const mockFetch = vi
+				.fn()
+				.mockImplementation(async () => new Response(null));
+			globalThis.fetch = mockFetch;
+			const buttons = [{ type: 1, components: [] }];
+
+			const client = new DiscordWebhookClient("app-id", "token");
+			await client.editOriginalMessage("edited", buttons);
+			await client.postMessage("posted", buttons);
+
+			expect(
+				mockFetch.mock.calls.map(([, init]) => JSON.parse(init.body)),
+			).toEqual([
+				{
+					content: "edited",
+					components: buttons,
+					allowed_mentions: { parse: [] },
+				},
+				{
+					content: "posted",
+					components: buttons,
+					allowed_mentions: { parse: [] },
+				},
+			]);
+		});
+
 		it("throws a typed error on non-ok response", async () => {
 			globalThis.fetch = vi
 				.fn()

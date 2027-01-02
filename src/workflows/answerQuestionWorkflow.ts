@@ -17,7 +17,13 @@ import {
 } from "../clients/metrics";
 import { getSheetData } from "../clients/spreadSheet";
 import { type AppConfig, loadConfig } from "../config";
-import type { Bindings, ChannelSource, HistoryEntry } from "../contracts";
+import type {
+	Bindings,
+	ChannelSource,
+	FollowUp,
+	HistoryEntry,
+} from "../contracts";
+import { buildAnswerButtons } from "../discord/buttons";
 import { buildChannelLog, type ChannelLog } from "../discord/channelLog";
 import { createDiscordDeliveryService } from "../discord/delivery";
 import {
@@ -26,6 +32,7 @@ import {
 	formatThinking,
 	markReset,
 	normalizeDiscordText,
+	withAsker,
 } from "../discord/formatter";
 import {
 	extractImages,
@@ -33,7 +40,11 @@ import {
 	suppressLinkEmbeds,
 } from "../discord/images";
 import { createLlmGateway } from "../llm/factory";
-import { buildAnswerPrompt, buildQuestionMessage } from "../llm/promptBuilder";
+import {
+	buildAnswerPrompt,
+	buildFollowUpMessage,
+	buildQuestionMessage,
+} from "../llm/promptBuilder";
 import { StreamCoordinator } from "../llm/streamCoordinator";
 import {
 	createThinkingSummarizer,
@@ -248,6 +259,8 @@ export async function saveHistoryStep(
 type ConversationOptions = {
 	channel?: ChannelSource;
 	resetConversation?: boolean;
+	includeFacePhotos?: boolean;
+	followUp?: FollowUp;
 };
 
 /**
@@ -302,10 +315,15 @@ export async function streamLlmWithDiscordEditsStep(
 	log: Logger,
 	config: AppConfig = loadConfig(env),
 	metricState?: LlmStepMetricState,
-	{ channel, resetConversation = false }: ConversationOptions = {},
+	{
+		channel,
+		resetConversation = false,
+		includeFacePhotos = false,
+		followUp,
+	}: ConversationOptions = {},
 ): Promise<StreamingLlmOutput> {
 	const stepStartTime = Date.now();
-	const shownQuestion = resetConversation ? markReset(question) : question;
+	let shownQuestion = resetConversation ? markReset(question) : question;
 	const discord = createDiscordWebhookClient(
 		config.discordApplicationId,
 		token,
@@ -346,6 +364,10 @@ export async function streamLlmWithDiscordEditsStep(
 	let answerFirstTextDurationMs: number | null = null;
 	let firstAnswerVisibleAt: number | null = null;
 
+	if (followUp) {
+		const askerId = (await channelLogPromise)?.askerId;
+		if (askerId) shownQuestion = withAsker(question, askerId);
+	}
 	if (!summarizer) {
 		const started = Date.now();
 		const preview = await delivery.deliverPreview(
@@ -363,6 +385,7 @@ export async function streamLlmWithDiscordEditsStep(
 		history: channelLog ? [] : normalizeHistory(historyOutput.history),
 		question: message,
 		...(channelLog ? { channel: channelLog } : {}),
+		...(followUp ? { target: followUp.answer } : {}),
 	});
 	log.info("Starting LLM streaming with Discord edits", {
 		provider: config.llm.answer.provider,
@@ -497,6 +520,12 @@ export async function streamLlmWithDiscordEditsStep(
 		response.length === 0
 			? ""
 			: suppressLinkEmbeds(formatAnswer(shownQuestion, answerText)),
+		// A photo result holds no text to ask about.
+		followUp?.action === "photo"
+			? undefined
+			: buildAnswerButtons({
+					includePhoto: images.length === 0 && !includeFacePhotos,
+				}),
 	);
 	const finalDeliveredAt = Date.now();
 	deliveryDurationMs += finalDeliveredAt - finalDeliveryStartTime;
@@ -702,6 +731,7 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 			includeFacePhotos = false,
 			resetConversation = false,
 			channel,
+			followUp,
 			receivedAt,
 		} = event.payload;
 		const log = logger.withContext({ requestId, workflowId: event.instanceId });
@@ -812,13 +842,15 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 							this.env,
 							token,
 							message,
-							buildQuestionMessage(message, { includeFacePhotos }),
+							followUp
+								? buildFollowUpMessage(followUp.action, message)
+								: buildQuestionMessage(message, { includeFacePhotos }),
 							sheetData,
 							historyOutput,
 							log.withContext({ step: "streamGeminiAndEditDiscord" }),
 							config,
 							llmMetrics,
-							{ channel, resetConversation },
+							{ channel, resetConversation, includeFacePhotos, followUp },
 						);
 					},
 				);
@@ -894,6 +926,8 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 			currentStep = "saveHistory";
 			const saveHistoryStartTime = Date.now();
 			await step.do("saveHistory", STEP_CONFIG.saveHistory, async () => {
+				// Photos add nothing that a later question could refer to.
+				if (followUp?.action === "photo") return { success: true };
 				return saveHistoryStep(
 					this.env,
 					conversationKey,

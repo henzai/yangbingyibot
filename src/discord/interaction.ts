@@ -1,4 +1,16 @@
-import type { ChannelSource, ParsedDiscordAskCommand } from "../contracts";
+import type {
+	AnswerAction,
+	ChannelSource,
+	ParsedButtonPress,
+	ParsedDiscordAskCommand,
+} from "../contracts";
+import {
+	ACTION_LABELS,
+	parseButtonId,
+	QUESTION_INPUT_ID,
+	QUESTION_MODAL_ID,
+} from "./buttons";
+import { ASKER_MENTION } from "./formatter";
 
 const APPLICATION_COMMAND_INTERACTION_TYPE = 2;
 const STRING_COMMAND_OPTION_TYPE = 3;
@@ -109,13 +121,8 @@ export async function createConversationKey({
 	return bytesToHex(digest);
 }
 
-export async function parseDiscordAskCommand(
-	value: unknown,
-): Promise<ParsedDiscordAskCommand> {
-	if (!isRecord(value) || value.type !== APPLICATION_COMMAND_INTERACTION_TYPE) {
-		throw new Error("Invalid Discord interaction: invalid command type");
-	}
-
+/** Where the interaction came from. Shared by commands, buttons, and modals. */
+async function parseOrigin(value: UnknownRecord) {
 	const token = getNonEmptyString(
 		value,
 		"token",
@@ -137,6 +144,28 @@ export async function parseDiscordAskCommand(
 	const guildId =
 		typeof rawGuildId === "string" ? rawGuildId.trim() : undefined;
 	const userId = getUserId(value, guildId);
+	const channel =
+		guildId === undefined ? undefined : getChannelSource(value.id, channelId);
+
+	return {
+		token,
+		conversationKey: await createConversationKey({
+			guildId,
+			channelId,
+			userId,
+		}),
+		...(channel ? { channel } : {}),
+	};
+}
+
+export async function parseDiscordAskCommand(
+	value: unknown,
+): Promise<ParsedDiscordAskCommand> {
+	if (!isRecord(value) || value.type !== APPLICATION_COMMAND_INTERACTION_TYPE) {
+		throw new Error("Invalid Discord interaction: invalid command type");
+	}
+
+	const origin = await parseOrigin(value);
 
 	const data = value.data;
 	if (!isRecord(data) || data.name !== ASK_COMMAND_NAME) {
@@ -167,19 +196,87 @@ export async function parseDiscordAskCommand(
 		);
 	}
 
-	const channel =
-		guildId === undefined ? undefined : getChannelSource(value.id, channelId);
-
 	return {
-		token,
+		...origin,
 		question,
 		includeFacePhotos: isOptionEnabled(data.options, PHOTO_OPTION_NAME),
 		resetConversation: isOptionEnabled(data.options, RESET_OPTION_NAME),
-		conversationKey: await createConversationKey({
-			guildId,
-			channelId,
-			userId,
-		}),
-		...(channel ? { channel } : {}),
 	};
+}
+
+export function parseButtonAction(value: unknown): AnswerAction {
+	const action =
+		isRecord(value) && isRecord(value.data)
+			? parseButtonId(value.data.custom_id)
+			: undefined;
+	if (!action) {
+		throw new Error("Invalid Discord interaction: unknown button");
+	}
+	return action;
+}
+
+async function parseFollowUp(
+	value: UnknownRecord,
+	action: AnswerAction,
+	question: string,
+): Promise<ParsedButtonPress> {
+	const message = value.message;
+	if (
+		!isRecord(message) ||
+		typeof message.id !== "string" ||
+		!SNOWFLAKE.test(message.id)
+	) {
+		throw new Error("Invalid Discord interaction: missing or invalid message");
+	}
+	const content = typeof message.content === "string" ? message.content : "";
+	return {
+		...(await parseOrigin(value)),
+		messageId: message.id,
+		question,
+		// Without the name of the person who pressed the previous button.
+		followUp: { action, answer: content.replace(ASKER_MENTION, "").trim() },
+	};
+}
+
+/** Parse a button that starts an answer right away. */
+export async function parseButtonPress(
+	value: unknown,
+): Promise<ParsedButtonPress> {
+	const action = parseButtonAction(value);
+	return await parseFollowUp(
+		value as UnknownRecord,
+		action,
+		ACTION_LABELS[action],
+	);
+}
+
+/** Parse the question typed after pressing the follow-up button. */
+export async function parseQuestionModal(
+	value: unknown,
+): Promise<ParsedButtonPress> {
+	const data = isRecord(value) ? value.data : undefined;
+	if (
+		!isRecord(value) ||
+		!isRecord(data) ||
+		data.custom_id !== QUESTION_MODAL_ID ||
+		!Array.isArray(data.components)
+	) {
+		throw new Error("Invalid Discord interaction: unknown modal");
+	}
+	const input = data.components
+		.map((label) => (isRecord(label) ? label.component : undefined))
+		.find(
+			(component) =>
+				isRecord(component) && component.custom_id === QUESTION_INPUT_ID,
+		);
+	const question =
+		isRecord(input) && typeof input.value === "string"
+			? input.value.trim()
+			: "";
+	if (question.length === 0 || question.length > MAX_QUESTION_LENGTH) {
+		throw new Error(
+			`Invalid Discord interaction: question must be between 1 and ${MAX_QUESTION_LENGTH} characters`,
+		);
+	}
+	return await parseFollowUp(value, "follow", question);
 }

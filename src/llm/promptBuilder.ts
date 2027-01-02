@@ -1,3 +1,4 @@
+import type { AnswerAction } from "../contracts";
 import type { LlmMessage, LlmPrompt } from "./types";
 
 export type AnswerPromptInput = {
@@ -7,12 +8,29 @@ export type AnswerPromptInput = {
 	question: string;
 	/** What people said in the channel before the question. */
 	channel?: { text: string; asker?: string };
+	/** The answer that the question follows up on. */
+	target?: string;
 };
 
-function buildUserMessage({ question, channel }: AnswerPromptInput): string {
-	if (!channel?.text) return `質問: ${question}`;
-	const asker = channel.asker ? `（${channel.asker}より）` : "";
-	return `チャンネルの会話（古い順）:\n---\n${channel.text}\n---\n\n質問${asker}: ${question}`;
+function buildUserMessage({
+	question,
+	channel,
+	target,
+}: AnswerPromptInput): string {
+	const asker =
+		channel?.text && channel.asker ? `（${channel.asker}より）` : "";
+	return [
+		...(channel?.text
+			? [`チャンネルの会話（古い順）:\n---\n${channel.text}\n---`]
+			: []),
+		// The channel may have moved on, so name the answer that was meant.
+		...(target
+			? [
+					`対象の回答:\n---\n${target}\n---\n今回の質問は、会話の最新の話題ではなく、この「対象の回答」の続きです。`,
+				]
+			: []),
+		`質問${asker}: ${question}`,
+	].join("\n\n");
 }
 
 export function buildAnswerPrompt(input: AnswerPromptInput): LlmPrompt {
@@ -47,6 +65,24 @@ export function buildQuestionMessage(
 	{ includeFacePhotos }: { includeFacePhotos: boolean },
 ): string {
 	return includeFacePhotos ? `${question}\n${FACE_PHOTO_REQUEST}` : question;
+}
+
+/** Builds the question text sent to the LLM for a button below an answer. */
+export function buildFollowUpMessage(
+	action: AnswerAction,
+	question: string,
+): string {
+	switch (action) {
+		case "follow":
+			return question;
+		case "detail":
+			return "対象の回答について、まだ触れていない事実を中心に、もっと詳しく説明してください。";
+		case "photo":
+			return buildQuestionMessage(
+				"対象の回答に登場する人物の写真だけを見せてください。説明は要りません。",
+				{ includeFacePhotos: true },
+			);
+	}
 }
 
 export function buildThinkingSummaryPrompt(

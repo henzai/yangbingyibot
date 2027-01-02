@@ -17,6 +17,16 @@ export function formatError(question: string, errorMessage: string): string {
 	return `> ${question}\n:rotating_light: エラーが発生しました: ${errorMessage}`;
 }
 
+/**
+ * Show who pressed a button. Discord names the user of a command, but not of a
+ * button. Messages never ping, so this only displays the name.
+ */
+export function withAsker(question: string, userId: string): string {
+	return `${question}（<@${userId}>）`;
+}
+
+export const ASKER_MENTION = /（<@\d+>）/g;
+
 const RESET_MARK = "🔄";
 
 /**

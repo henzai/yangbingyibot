@@ -8,6 +8,25 @@ export type ChannelSource = {
 	interactionId: string;
 };
 
+/** Buttons below an answer. */
+export type AnswerAction = "follow" | "photo" | "detail";
+
+/** The answer whose button was pressed, and what to do with it. */
+export type FollowUp = {
+	action: AnswerAction;
+	/** Text of the message with the button, which outlives any history. */
+	answer: string;
+};
+
+export type ParsedButtonPress = {
+	token: string;
+	messageId: string;
+	question: string;
+	conversationKey: string;
+	channel?: ChannelSource;
+	followUp: FollowUp;
+};
+
 export type ParsedDiscordAskCommand = {
 	token: string;
 	question: string;
@@ -30,6 +49,8 @@ export interface WorkflowParams {
 	resetConversation?: boolean;
 	/** Absent in DMs and on instances created before channel reading existed. */
 	channel?: ChannelSource;
+	/** Set when the question came from a button below an answer. */
+	followUp?: FollowUp;
 	/**
 	 * Epoch ms when the Worker accepted the interaction, for latency metrics.
 	 * Absent on instances created before this field existed.

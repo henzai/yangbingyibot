@@ -83,7 +83,10 @@ describe("buildChannelLog", () => {
 		};
 		const people = [message(2, "111", "a"), message(1, "222", "b")];
 
-		expect(build([...people, pending]).asker).toBe("B");
+		expect(build([...people, pending])).toMatchObject({
+			asker: "B",
+			askerId: "222",
+		});
 		expect(build([...people, pending]).text).not.toContain("bot");
 		expect(build(people)).not.toHaveProperty("asker");
 	});

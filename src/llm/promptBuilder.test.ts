@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	buildAnswerPrompt,
+	buildFollowUpMessage,
 	buildQuestionMessage,
 	buildThinkingSummaryPrompt,
 } from "./promptBuilder";
@@ -74,6 +75,32 @@ describe("provider-independent prompts", () => {
 			/\n質問: それ誰？$/,
 		);
 		expect(build({ text: "" }).messages[0].text).toBe("質問: それ誰？");
+	});
+
+	it("names the answer that a button follows up on", () => {
+		const prompt = buildAnswerPrompt({
+			description: "policy",
+			knowledge: "knowledge",
+			history: [],
+			question: "出身は？",
+			channel: { text: "[1分前] A: 別の話題", asker: "B" },
+			target: "> 誰？\n唐果さんです。",
+		});
+		const text = prompt.messages[0].text;
+
+		expect(text).toContain("対象の回答:\n---\n> 誰？\n唐果さんです。\n---");
+		expect(text.indexOf("別の話題")).toBeLessThan(text.indexOf("対象の回答"));
+		expect(text).toMatch(/\n\n質問（Bより）: 出身は？$/);
+	});
+
+	it("builds a request for each button", () => {
+		expect(buildFollowUpMessage("follow", "出身は？")).toBe("出身は？");
+		expect(buildFollowUpMessage("detail", "もっと詳しく")).toContain(
+			"まだ触れていない事実",
+		);
+		expect(buildFollowUpMessage("photo", "写真を見る")).toContain(
+			"![名前](URL)",
+		);
 	});
 
 	it("supports answer and summary prompts through an SDK-free gateway", async () => {

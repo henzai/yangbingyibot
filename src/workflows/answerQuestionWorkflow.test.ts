@@ -1837,6 +1837,7 @@ describe("channel conversation", () => {
 		]);
 		expect(mockDiscordInstance.editOriginalMessage).toHaveBeenLastCalledWith(
 			"> それ誰？\nanswer",
+			expect.any(Array),
 		);
 	});
 
@@ -1864,6 +1865,85 @@ describe("channel conversation", () => {
 			{ role: "user", text: "質問: それ誰？" },
 			{ role: "assistant", text: "answer" },
 		]);
+	});
+
+	const buttonIds = (args: unknown[] | undefined) =>
+		(args?.[1] as { components: { custom_id: string }[] }[] | undefined)
+			?.flatMap(({ components }) => components)
+			.map(({ custom_id }) => custom_id);
+
+	it("adds buttons only to the finished answer", async () => {
+		await runQuestion({});
+
+		const edits = mockDiscordInstance.editOriginalMessage.mock.calls;
+		expect(buttonIds(edits.at(-1))).toEqual([
+			"answer:follow",
+			"answer:photo",
+			"answer:detail",
+		]);
+		for (const edit of edits.slice(0, -1)) expect(edit).toHaveLength(1);
+	});
+
+	it("offers no photo button when photos were requested", async () => {
+		await runQuestion({ includeFacePhotos: true });
+
+		expect(
+			buttonIds(mockDiscordInstance.editOriginalMessage.mock.calls.at(-1)),
+		).toEqual(["answer:follow", "answer:detail"]);
+	});
+
+	it("adds no buttons to an error", async () => {
+		await runQuestion({}, true);
+
+		expect(mockDiscordInstance.postMessage.mock.calls[0]).toHaveLength(1);
+	});
+
+	it("follows up on the chosen answer and shows who pressed", async () => {
+		vi.mocked(fetchChannelMessages).mockResolvedValue([
+			{
+				id: String(askedAt + 1n),
+				type: 0,
+				content: "",
+				author: { id: "901" },
+				application_id: "test-app-id",
+				interaction_metadata: { id: String(askedAt), user: { id: "111" } },
+			},
+			...chat,
+		] as never);
+
+		const { messages, outputs, logs } = await runQuestion({
+			channel,
+			message: "もっと詳しく",
+			followUp: { action: "detail", answer: "> 誰？\n唐果さんです。" },
+		});
+
+		expect(messages[0].text).toContain("唐果さんです。");
+		expect(messages[0].text).toContain("まだ触れていない事実");
+		expect(messages[0].text).not.toContain("<@");
+		for (const [content] of mockDiscordInstance.editOriginalMessage.mock
+			.calls) {
+			expect(content).toMatch(/^> もっと詳しく（<@111>）\n/);
+		}
+		expect(outputs).not.toContain("111");
+		expect(logs).not.toContain("<@111>");
+		expect(mockHistoryRepository.save).toHaveBeenCalledWith("conversation", [
+			...storedHistory,
+			{ role: "user", text: "質問: もっと詳しく" },
+			{ role: "assistant", text: "answer" },
+		]);
+	});
+
+	it("shows photos without buttons or history", async () => {
+		const { messages } = await runQuestion({
+			message: "写真を見る",
+			followUp: { action: "photo", answer: "> 誰？\n唐果さんです。" },
+		});
+
+		expect(messages.at(-1)?.text).toContain("顔写真");
+		expect(
+			mockDiscordInstance.editOriginalMessage.mock.calls.at(-1)?.[1],
+		).toBeUndefined();
+		expect(mockHistoryRepository.save).not.toHaveBeenCalled();
 	});
 
 	it("marks a failed reset too", async () => {

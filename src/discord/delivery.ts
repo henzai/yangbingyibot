@@ -5,6 +5,7 @@ import {
 } from "../utils/errors";
 import { logger as defaultLogger, type Logger } from "../utils/logger";
 import { type RetryConfig, withRetry } from "../utils/retry";
+import type { DiscordActionRow } from "./buttons";
 import { splitContent } from "./formatter";
 import {
 	buildGalleryFallbackText,
@@ -25,8 +26,11 @@ export interface DeliveryResult {
 }
 
 export interface DiscordWebhookTransport {
-	editOriginalMessage(content: string): Promise<void>;
-	postMessage(content: string): Promise<void>;
+	editOriginalMessage(
+		content: string,
+		components?: DiscordActionRow[],
+	): Promise<void>;
+	postMessage(content: string, components?: DiscordActionRow[]): Promise<void>;
 	postComponentsMessage(message: DiscordComponentsMessage): Promise<void>;
 }
 
@@ -95,8 +99,14 @@ export class DiscordDeliveryService {
 		};
 	}
 
-	async deliverFinal(content: string): Promise<DeliveryResult> {
+	/** Buttons go below the last message, where the answer ends. */
+	async deliverFinal(
+		content: string,
+		buttons?: DiscordActionRow[],
+	): Promise<DeliveryResult> {
 		const chunks = splitContent(content);
+		const buttonsFor = (index: number): [DiscordActionRow[]] | [] =>
+			buttons && index === chunks.length - 1 ? [buttons] : [];
 		if (chunks.length === 0) {
 			return this.emptyResult();
 		}
@@ -108,7 +118,11 @@ export class DiscordDeliveryService {
 		const failedChunks: number[] = [];
 
 		const editAttempt = await this.attemptDelivery(
-			() => this.transport.editOriginalMessage(chunks[0] as string),
+			() =>
+				this.transport.editOriginalMessage(
+					chunks[0] as string,
+					...buttonsFor(0),
+				),
 			"final edit",
 			0,
 		);
@@ -123,7 +137,7 @@ export class DiscordDeliveryService {
 		for (let index = 1; index < chunks.length; index++) {
 			const chunk = chunks[index] as string;
 			const followupAttempt = await this.attemptDelivery(
-				() => this.transport.postMessage(chunk),
+				() => this.transport.postMessage(chunk, ...buttonsFor(index)),
 				"follow-up message",
 				index,
 			);
