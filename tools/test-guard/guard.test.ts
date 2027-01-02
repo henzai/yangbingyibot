@@ -196,9 +196,12 @@ describe("isApproved", () => {
 		expect(isApproved("main", approved, [], run)).toBe(false);
 	});
 
-	it("carries over when only main was merged", () => {
-		// The same file changes on main, which moves the approved lines.
+	it("carries over when only main was merged, more than once", () => {
+		// main also changes the file with the approved change.
 		commit("a.txt", `${lines("new first line")}\nlast`);
+		run("checkout", "-q", "feature");
+		mergeMain();
+		run("checkout", "-q", "main");
 		commit("b.txt", "other");
 		run("checkout", "-q", "feature");
 		expect(isApproved("main", mergeMain(), [approved], run)).toBe(true);
@@ -220,11 +223,29 @@ describe("isApproved", () => {
 		expect(isApproved("main", head, [approved], run)).toBe(false);
 	});
 
-	it("does not cover a changed binary file", () => {
+	it("does not cover the same change made elsewhere", () => {
 		run("checkout", "-q", "feature");
-		const first = commit("d.bin", "\0one");
-		const head = commit("d.bin", "\0two");
+		const first = commit("c.txt", "x\n".repeat(20));
+		commit("c.txt", "x\n".repeat(30));
+		const head = commit("c.txt", "x\n".repeat(20));
 		expect(isApproved("main", head, [first], run)).toBe(false);
+	});
+
+	it("does not cover a merge of another branch", () => {
+		run("checkout", "-q", "-b", "other");
+		commit("b.txt", "other");
+		run("checkout", "-q", "feature");
+		run("merge", "-q", "--no-edit", "other");
+		const head = run("rev-parse", "HEAD").trim();
+		expect(isApproved("main", head, [approved], run)).toBe(false);
+	});
+
+	it("does not cover resolved conflicts", () => {
+		commit("a.txt", `${lines()}\nchanged`);
+		run("checkout", "-q", "feature");
+		expect(mergeMain).toThrow();
+		const head = commit("a.txt", lines());
+		expect(isApproved("main", head, [approved], run)).toBe(false);
 	});
 
 	it("ignores tags named like a commit and commits outside the branch", () => {

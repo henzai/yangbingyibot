@@ -172,16 +172,39 @@ export function readChanges(base: string, head: string): FileChange[] {
 	return changes;
 }
 
-/** Drops line positions and blob names, which change when main moves. */
-const withoutPositions = (diff: string) =>
-	diff.replace(/^@@ .*$/gm, "@@").replace(/^index .*$/gm, "index");
-
-const isSameChange = (first: string, second: string) =>
-	withoutPositions(first) === withoutPositions(second);
+/**
+ * Returns the commit that main was merged into, or undefined when the commit
+ * is anything other than the merge that Git itself makes without conflicts.
+ */
+function beforeMergingMain(
+	base: string,
+	commit: string,
+	run: typeof git,
+): string | undefined {
+	const [, previous, merged, ...others] = run(
+		"rev-list",
+		"--parents",
+		"--max-count=1",
+		commit,
+	)
+		.trim()
+		.split(" ");
+	if (!previous || !merged || others.length > 0) return undefined;
+	if (run("rev-list", "--max-count=1", merged, `^${base}`) !== "") {
+		return undefined;
+	}
+	try {
+		const tree = run("merge-tree", "--write-tree", previous, merged).trim();
+		const actual = run("rev-parse", `${commit}^{tree}`).trim();
+		return tree === actual ? previous : undefined;
+	} catch {
+		return undefined; // The merge had conflicts that someone resolved.
+	}
+}
 
 /**
- * An approval names a commit. It also covers a later head when only main was
- * merged in between, so that the pull request's own diff is still the same.
+ * An approval names a commit. It also covers a later head when every commit in
+ * between only merges main.
  */
 export function isApproved(
 	base: string,
@@ -189,25 +212,13 @@ export function isApproved(
 	approvals: string[],
 	run = git,
 ): boolean {
-	// Only the pull request's own commits count. Resolving the approved name
-	// with Git could instead find a tag or branch that looks like a commit.
-	const commits = run("rev-list", `${base}..${head}`).trim().split("\n");
-	const ownDiff = (commit: string) =>
-		run(
-			"diff",
-			"--binary",
-			"--no-color",
-			"--no-ext-diff",
-			"--no-renames",
-			run("merge-base", base, commit).trim(),
-			commit,
-		);
-	return commits
-		.filter((commit) => approvals.some((name) => commit.startsWith(name)))
-		.some(
-			(commit) =>
-				commit === head || isSameChange(ownDiff(commit), ownDiff(head)),
-		);
+	let commit: string | undefined = head;
+	while (commit) {
+		const current: string = commit;
+		if (approvals.some((name) => current.startsWith(name))) return true;
+		commit = beforeMergingMain(base, current, run);
+	}
+	return false;
 }
 
 const isSensitive = (path: string) =>
