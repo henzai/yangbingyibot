@@ -37,7 +37,7 @@ function outsideWorker(path: string): boolean {
 		/^[^/]+\.md$/.test(path) ||
 		/^(docs|\.agents|\.claude)\//.test(path) ||
 		/^(src|tools)\/.*\.test\.ts$/.test(path) ||
-		/^tools\/(ai-github|llm-eval|release-checks|renovate-watch|security-update|test-guard)\//.test(
+		/^tools\/(llm-eval|release-checks|renovate-watch|security-update|test-guard)\//.test(
 			path,
 		)
 	);
