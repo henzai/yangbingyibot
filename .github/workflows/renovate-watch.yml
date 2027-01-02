@@ -1,0 +1,39 @@
+name: Renovate Watch
+
+# 止まったままの Renovate PR を毎日探し、1つの Issue で知らせる。
+on:
+  schedule:
+    - cron: "37 23 * * *" # 08:37 JST
+  workflow_dispatch:
+
+concurrency:
+  group: renovate-watch
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  issues: write
+  pull-requests: read
+  statuses: read
+
+jobs:
+  watch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ".nvmrc"
+      # GITHUB_TOKEN で作る Issue は Issue Triage を起動しない。
+      - name: Report stalled pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node tools/renovate-watch/watch.ts
