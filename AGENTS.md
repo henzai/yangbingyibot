@@ -7,7 +7,7 @@
   Sheets as its knowledge base,
   Cloudflare KV for caches and conversation history, Analytics Engine for
   metrics, and a scheduled health check.
-- Use Node.js 24, matching the GitHub Actions configuration.
+- Use the Node.js version in `.nvmrc` (26). GitHub Actions reads the same file.
 
 ## Development commands
 

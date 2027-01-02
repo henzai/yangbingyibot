@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: ".nvmrc"
       - name: Evaluate and report
         env:
           GH_TOKEN: ${{ github.token }}

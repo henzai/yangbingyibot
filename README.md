@@ -44,7 +44,7 @@ Discordはインタラクションに3秒以内の応答を要求するため、
 
 ### 必要なもの
 
-- Node.js 24
+- Node.js 26
 - Cloudflareアカウント
 - Discordアプリケーション
 - Google Cloud Platform サービスアカウント
