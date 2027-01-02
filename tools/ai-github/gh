@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Run the GitHub CLI as yangbingyibot-ai[bot].
+set -euo pipefail
+GH_TOKEN=$(node --no-warnings "$(dirname "$0")/token.ts")
+export GH_TOKEN
+exec gh "$@"

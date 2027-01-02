@@ -38,5 +38,10 @@
 		"google-spreadsheet": "^5.0.0",
 		"hono": "^4.3.11",
 		"openai": "^7.10.0"
+	},
+	"overrides": {
+		"miniflare": {
+			"ws": "^8.23.4"
+		}
 	}
 }

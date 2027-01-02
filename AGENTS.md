@@ -191,6 +191,17 @@ other.
   `main` CI run and its `deploy` job, and state in the summary that the checks
   were skipped and why.
 
+## GitHub identity for agents
+
+- Agents act on GitHub as the GitHub App `yangbingyibot-ai[bot]`, never as the
+  repository owner. Use `tools/ai-github/gh` in place of `gh`. Run
+  `tools/ai-github/setup.sh` once per clone so that `git push` does the same.
+- The App cannot change `.github/workflows/`, repository settings, secrets, or
+  commit statuses. When a task needs one of these, prepare the change and ask
+  the user to apply it. Do not look for the owner's credentials or use the
+  owner's signed-in browser to get around a refusal.
+- The App key lives in `~/.config/yangbingyibot-ai/`. Never print or commit it.
+
 ## Test guard
 
 - `npm test` fails when coverage of `src/` drops below the thresholds in
@@ -200,9 +211,9 @@ other.
   excluded from coverage, or when the files that define the checks change.
 - When it fails, restore the tests. If the reduction is intended, such as
   removing a feature, explain it to the user in plain Japanese: which behavior
-  is no longer tested and why. Only after the user explicitly approves that
-  explanation, comment `/approve-test-change <head commit SHA>` on the pull
-  request from the repository owner's account. New commits need new approval.
+  is no longer tested and why. The user approves it by commenting
+  `/approve-test-change <head commit SHA>` on the pull request. Agents never
+  post this comment. New commits need new approval.
 - The guard runs from `main`, so changes to it take effect after merging.
 - The guard does not notice an assertion that became less strict without
   reducing the count. Point out such changes in the pull request description.
