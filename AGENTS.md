@@ -7,6 +7,8 @@
   Sheets as its knowledge base,
   Cloudflare KV for caches and conversation history, Analytics Engine for
   metrics, and a scheduled health check.
+- In servers it also reads the recent messages of the channel over the Discord
+  HTTP API on each `/ask`. It does not use the Gateway.
 - Use the Node.js version in `.nvmrc` (26). GitHub Actions reads the same file.
 
 ## Development commands
@@ -39,7 +41,8 @@ development.
   `LLM_SUMMARY_MODEL`, `GEMINI_MODEL`, `GEMINI_SUMMARY_MODEL`,
   `GOOGLE_SPREADSHEET_ID`, `GOOGLE_DATA_SHEET_NAME`,
   `GOOGLE_DESCRIPTION_SHEET_NAME`, `GITHUB_REPOSITORY` (`owner/repository`),
-  and `HISTORY_TTL_SECONDS` (60–86400, default 300). Production values for
+  and `HISTORY_TTL_SECONDS` (60–86400, default 10800; also how far back
+  channel messages are read). Production values for
   `LLM_*` live in `wrangler.toml`.
 
 ## Change workflow
@@ -63,6 +66,9 @@ development.
 - The `InteractionType.PING` handler in `src/index.ts` is required by Discord.
   Do not remove or change it unless the user explicitly requests a compatible
   replacement. Existing tests protect this behavior.
+- Channel messages written by people go only into the LLM prompt. Never put
+  them in logs, metrics, KV, Issues, or Workflow step outputs, which Cloudflare
+  persists. Existing tests protect this behavior.
 - Never print or commit `.dev.vars`, API tokens, service-account credentials,
   Discord credentials, cookies, or other secrets.
 

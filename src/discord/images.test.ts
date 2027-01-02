@@ -3,6 +3,7 @@ import {
 	buildGalleryFallbackText,
 	buildGalleryMessages,
 	extractImages,
+	replaceImagesWithNames,
 	suppressLinkEmbeds,
 } from "./images";
 
@@ -12,6 +13,16 @@ const page = (sid: number) =>
 	`https://www.snh48.com/member_details.html?sid=${sid}#SNH`;
 const urlsOf = (text: string) =>
 	extractImages(text).images.map((item) => item.url);
+
+describe("replaceImagesWithNames", () => {
+	it("keeps names and spacing and leaves other links alone", () => {
+		expect(
+			replaceImagesWithNames(
+				`- ![唐果](${image(1)}) [唐果さん](${page(1)})\n![](${image(2)})`,
+			),
+		).toBe(`- [写真: 唐果] [唐果さん](${page(1)})\n[写真: 名前なし]`);
+	});
+});
 
 describe("extractImages", () => {
 	it("finds image URLs by path extension in order", () => {

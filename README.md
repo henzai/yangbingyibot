@@ -8,7 +8,9 @@ Google Sheetsのナレッジベースと設定可能なLLM（未設定時はGoog
 - Google Sheetsからナレッジベースを取得
 - Gemini / OpenAIでストリーミング回答（リアルタイムでDiscordメッセージを段階的更新）
 - providerが公開する推論要約の表示（対応時のみ、💭 AI要約で表示）
-- 利用者＋チャンネル単位の会話履歴と、接続先別のシートデータをKVに保持
+- サーバーでは、質問されたチャンネルの直近の会話（3時間以内、最大100件）を読んで話の流れを踏まえて回答
+- `/ask` の `reset` オプションで、ここまでの会話を使わずに新しい話題を開始
+- 質問と回答の履歴（サーバーはチャンネル単位、DMは利用者単位）と、接続先別のシートデータをKVに保持
 - Analytics Engineでメトリクス収集
 - Cronヘルスチェック（5分間隔でKV・選択したLLM・サービスアカウントを監視）
 - エラー・障害の自動GitHub Issues報告（重複排除付き）
@@ -34,9 +36,9 @@ Cron (5分間隔) → Health Check → GitHub Issues (障害通知)
 3. 即座に遅延レスポンス（DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE）を返却
 4. Cloudflare Workflow (`AnswerQuestionWorkflow`) を非同期実行:
    - Step 1: Google SheetsからシートデータをKVキャッシュ経由で取得
-   - Step 2: KVから会話履歴を取得
-   - Step 3: 設定したLLM APIでストリーミング応答 + Discordメッセージを1〜1.5秒間隔でPATCH更新
-   - Step 4: 会話履歴をKVに保存
+   - Step 2: KVから質問と回答の履歴を取得（DMと、チャンネルを読めないときに使用）
+   - Step 3: サーバーではチャンネルの直近の会話をDiscord APIで読み、設定したLLM APIでストリーミング応答 + Discordメッセージを1〜1.5秒間隔でPATCH更新
+   - Step 4: 質問と回答をKVに保存
 
 Discordはインタラクションに3秒以内の応答を要求するため、実処理はWorkflowに逃がして即座に遅延レスポンスを返す構成になっています。
 
@@ -49,6 +51,15 @@ Discordはインタラクションに3秒以内の応答を要求するため、
 - Discordアプリケーション
 - Google Cloud Platform サービスアカウント
 - Google Gemini APIキー（既定構成）またはOpenAI APIキー
+
+### チャンネルの会話を読むための設定
+
+常時接続（Gateway）は使わず、`/ask` のたびにDiscord APIで読みます。次の設定がない場合は、KVの履歴だけを使って回答します。
+
+- Discord Developer Portalの「Bot」ページで **Message Content Intent** を有効にする（無効だと、ほかの人の発言が空で届く）
+- botをサーバーに参加させ、対象チャンネルの「チャンネルを見る」「メッセージ履歴を読む」を許可する（ボイスチャンネル内のチャットでは「接続」も必要）
+
+読んだ会話は、発言者名をA、Bなどに置き換えて設定中のLLM（本番はOpenAI）に送ります。bot側では保存もログ出力もしません。
 
 ### 環境変数
 
@@ -69,7 +80,7 @@ GITHUB_TOKEN=<GitHub Personal Access Token（オプション：エラー自動�
 - `GEMINI_MODEL`, `GEMINI_SUMMARY_MODEL`
 - `GOOGLE_SPREADSHEET_ID`, `GOOGLE_DATA_SHEET_NAME`, `GOOGLE_DESCRIPTION_SHEET_NAME`
 - `GITHUB_REPOSITORY`（`owner/repository`形式）
-- `HISTORY_TTL_SECONDS`（60〜86400秒、既定値300秒）
+- `HISTORY_TTL_SECONDS`（60〜86400秒、既定値10800秒＝3時間）: KVの履歴の保持時間と、チャンネルの会話をさかのぼる時間
 
 本番環境では `wrangler secret` でシークレットを設定してください。
 OpenAIを選ぶ場合は `OPENAI_API_KEY` と明示的な `LLM_MODEL` が必要です。設定例、保持方針、モデル単位のヘルスプローブについては [`docs/llm-gateway.md`](docs/llm-gateway.md) を参照してください。

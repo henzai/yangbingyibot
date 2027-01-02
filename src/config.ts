@@ -22,7 +22,7 @@ export const DEFAULT_RUNTIME_CONFIG = {
 		name: "yangbingyibot",
 		fullName: "henzai/yangbingyibot",
 	},
-	historyTtlSeconds: 300,
+	historyTtlSeconds: 10_800,
 } as const;
 
 export type SpreadsheetConfig = {

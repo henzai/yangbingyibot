@@ -151,6 +151,7 @@ describe("index", () => {
 					requestId: "req_test_123",
 					conversationKey: expect.stringMatching(/^[0-9a-f]{64}$/),
 					includeFacePhotos: false,
+					resetConversation: false,
 					receivedAt: expect.any(Number),
 				},
 			});
@@ -181,6 +182,32 @@ describe("index", () => {
 					includeFacePhotos: true,
 				}),
 			});
+		});
+
+		it("passes the reset option and the channel to the workflow", async () => {
+			mockWorkflowCreate.mockResolvedValue(undefined);
+			const interaction = {
+				...guildAskInteraction(),
+				id: "1001",
+				channel_id: "2002",
+			};
+			interaction.data.options.push({
+				name: "reset",
+				type: 5,
+				value: true,
+			} as never);
+
+			await app.fetch(postRequest(interaction), mockEnv, mockExecutionCtx);
+
+			expect(mockWorkflowCreate).toHaveBeenCalledWith({
+				params: expect.objectContaining({
+					resetConversation: true,
+					channel: { channelId: "2002", interactionId: "1001" },
+				}),
+			});
+			expect(
+				JSON.stringify(mockWorkflowCreate.mock.calls[0]?.[0]?.params),
+			).not.toContain("user-123");
 		});
 
 		it("returns error response for an invalid command payload", async () => {

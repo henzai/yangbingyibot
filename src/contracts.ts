@@ -2,11 +2,20 @@ import type { LlmMessage } from "./llm/types";
 
 export type HistoryEntry = LlmMessage;
 
+/** Where and when a question was asked, for reading the channel around it. */
+export type ChannelSource = {
+	channelId: string;
+	interactionId: string;
+};
+
 export type ParsedDiscordAskCommand = {
 	token: string;
 	question: string;
 	includeFacePhotos: boolean;
+	resetConversation: boolean;
 	conversationKey: string;
+	/** Absent in DMs, which use only the stored history. */
+	channel?: ChannelSource;
 };
 
 // Workflow event payload shared by the Worker boundary and Workflow entrypoint.
@@ -17,6 +26,10 @@ export interface WorkflowParams {
 	conversationKey: string;
 	/** Absent on instances created before the `photo` option existed. */
 	includeFacePhotos?: boolean;
+	/** Absent on instances created before the `reset` option existed. */
+	resetConversation?: boolean;
+	/** Absent in DMs and on instances created before channel reading existed. */
+	channel?: ChannelSource;
 	/**
 	 * Epoch ms when the Worker accepted the interaction, for latency metrics.
 	 * Absent on instances created before this field existed.

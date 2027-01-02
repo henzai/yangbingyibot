@@ -42,13 +42,20 @@ app.post("/", verifyDiscordInteraction, async (c) => {
 			case InteractionType.APPLICATION_COMMAND: {
 				// Fail fast at the request boundary before creating a Workflow.
 				loadConfig(c.env);
-				const { token, question, includeFacePhotos, conversationKey } =
-					await parseDiscordAskCommand(body);
+				const {
+					token,
+					question,
+					includeFacePhotos,
+					resetConversation,
+					conversationKey,
+					channel,
+				} = await parseDiscordAskCommand(body);
 
 				// Start the workflow
 				log.info("Starting AnswerQuestionWorkflow", {
 					messageLength: question.length,
 					includeFacePhotos,
+					resetConversation,
 				});
 
 				try {
@@ -59,6 +66,8 @@ app.post("/", verifyDiscordInteraction, async (c) => {
 							requestId,
 							conversationKey,
 							includeFacePhotos,
+							resetConversation,
+							...(channel ? { channel } : {}),
 							receivedAt,
 						},
 					});

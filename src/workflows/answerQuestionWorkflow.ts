@@ -4,7 +4,10 @@ import {
 	type WorkflowStep,
 	type WorkflowStepConfig,
 } from "cloudflare:workers";
-import { createDiscordWebhookClient } from "../clients/discord";
+import {
+	createDiscordWebhookClient,
+	fetchChannelMessages,
+} from "../clients/discord";
 import { createGitHubIssueClient, type ErrorReport } from "../clients/github";
 import {
 	createMetricsClient,
@@ -14,15 +17,21 @@ import {
 } from "../clients/metrics";
 import { getSheetData } from "../clients/spreadSheet";
 import { type AppConfig, loadConfig } from "../config";
-import type { Bindings, HistoryEntry } from "../contracts";
+import type { Bindings, ChannelSource, HistoryEntry } from "../contracts";
+import { buildChannelLog, type ChannelLog } from "../discord/channelLog";
 import { createDiscordDeliveryService } from "../discord/delivery";
 import {
 	formatAnswer,
 	formatError,
 	formatThinking,
+	markReset,
 	normalizeDiscordText,
 } from "../discord/formatter";
-import { extractImages, suppressLinkEmbeds } from "../discord/images";
+import {
+	extractImages,
+	replaceImagesWithNames,
+	suppressLinkEmbeds,
+} from "../discord/images";
 import { createLlmGateway } from "../llm/factory";
 import { buildAnswerPrompt, buildQuestionMessage } from "../llm/promptBuilder";
 import { StreamCoordinator } from "../llm/streamCoordinator";
@@ -236,6 +245,52 @@ export async function saveHistoryStep(
 	}
 }
 
+type ConversationOptions = {
+	channel?: ChannelSource;
+	resetConversation?: boolean;
+};
+
+/**
+ * Read what was said in the channel before the question. Returns null when the
+ * channel cannot be read, so that the stored history is used instead.
+ * Must stay inside the streaming step and out of its output: step outputs are
+ * persisted, and people's chat must be neither stored nor logged.
+ */
+export async function readChannelLog(
+	config: AppConfig,
+	channel: ChannelSource,
+	log: Logger,
+): Promise<ChannelLog | null> {
+	try {
+		const messages = await fetchChannelMessages(
+			config.discordToken,
+			channel.channelId,
+		);
+		// Discord returns no messages without the permission to read history.
+		if (messages.length === 0) {
+			log.warn("Channel returned no messages, using stored history");
+			return null;
+		}
+		const channelLog = buildChannelLog(messages, {
+			applicationId: config.discordApplicationId,
+			interactionId: channel.interactionId,
+			windowSeconds: config.historyTtlSeconds,
+		});
+		log.info("Channel conversation loaded", {
+			fetchedCount: messages.length,
+			messageCount: channelLog.messageCount,
+			emptyCount: channelLog.emptyCount,
+			askerKnown: channelLog.asker !== undefined,
+		});
+		return channelLog;
+	} catch (error) {
+		log.warn("Failed to read channel, using stored history", {
+			...getExternalErrorLogContext(error),
+		});
+		return null;
+	}
+}
+
 // Step 3+5 combined: Stream LLM response + progressively edit Discord message
 export async function streamLlmWithDiscordEditsStep(
 	env: Bindings,
@@ -247,8 +302,10 @@ export async function streamLlmWithDiscordEditsStep(
 	log: Logger,
 	config: AppConfig = loadConfig(env),
 	metricState?: LlmStepMetricState,
+	{ channel, resetConversation = false }: ConversationOptions = {},
 ): Promise<StreamingLlmOutput> {
 	const stepStartTime = Date.now();
+	const shownQuestion = resetConversation ? markReset(question) : question;
 	const discord = createDiscordWebhookClient(
 		config.discordApplicationId,
 		token,
@@ -269,12 +326,11 @@ export async function streamLlmWithDiscordEditsStep(
 			? createThinkingSummarizer(summaryGateway, summarySelection.model, log)
 			: null;
 	const coordinator = new StreamCoordinator();
-	const prompt = buildAnswerPrompt({
-		description: sheetData.description,
-		knowledge: sheetData.sheetInfo,
-		history: normalizeHistory(historyOutput.history),
-		question: message,
-	});
+	// Read the channel while the first progress message is being sent.
+	const channelLogPromise =
+		channel && !resetConversation
+			? readChannelLog(config, channel, log)
+			: Promise.resolve(null);
 
 	let editCount = 0;
 	let retryCount = 0;
@@ -293,12 +349,21 @@ export async function streamLlmWithDiscordEditsStep(
 	if (!summarizer) {
 		const started = Date.now();
 		const preview = await delivery.deliverPreview(
-			formatThinking(question, THINKING_FALLBACK),
+			formatThinking(shownQuestion, THINKING_FALLBACK),
 		);
 		deliveryDurationMs += Date.now() - started;
 		editCount += preview.editCount;
 		retryCount += preview.retryCount;
 	}
+	const channelLog = await channelLogPromise;
+	const prompt = buildAnswerPrompt({
+		description: sheetData.description,
+		knowledge: sheetData.sheetInfo,
+		// The channel already contains the bot's own answers.
+		history: channelLog ? [] : normalizeHistory(historyOutput.history),
+		question: message,
+		...(channelLog ? { channel: channelLog } : {}),
+	});
 	log.info("Starting LLM streaming with Discord edits", {
 		provider: config.llm.answer.provider,
 		model: config.llm.answer.model,
@@ -356,10 +421,10 @@ export async function streamLlmWithDiscordEditsStep(
 				if (metricState)
 					metricState.summarySuccessCount = thinkingSummarySuccessCount;
 			}
-			content = formatThinking(question, summaryResult.text);
+			content = formatThinking(shownQuestion, summaryResult.text);
 		} else {
 			content = suppressLinkEmbeds(
-				formatAnswer(question, extractImages(decision.text).text),
+				formatAnswer(shownQuestion, extractImages(decision.text).text),
 			);
 		}
 		const deliveryStartTime = Date.now();
@@ -431,7 +496,7 @@ export async function streamLlmWithDiscordEditsStep(
 	const finalDelivery = await delivery.deliverFinal(
 		response.length === 0
 			? ""
-			: suppressLinkEmbeds(formatAnswer(question, answerText)),
+			: suppressLinkEmbeds(formatAnswer(shownQuestion, answerText)),
 	);
 	const finalDeliveredAt = Date.now();
 	deliveryDurationMs += finalDeliveredAt - finalDeliveryStartTime;
@@ -468,8 +533,10 @@ export async function streamLlmWithDiscordEditsStep(
 		response,
 		updatedHistory: [
 			...normalizeHistory(historyOutput.history),
-			{ role: "user", text: `質問: ${message}` },
-			{ role: "assistant", text: response },
+			// Without the photo request and image URLs, which would make later
+			// answers in the shared conversation include photos too.
+			{ role: "user", text: `質問: ${question}` },
+			{ role: "assistant", text: replaceImagesWithNames(response) },
 		],
 		usage: streamResult.usage,
 		thinkingSummaryUsage:
@@ -633,6 +700,8 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 			requestId,
 			conversationKey,
 			includeFacePhotos = false,
+			resetConversation = false,
+			channel,
 			receivedAt,
 		} = event.payload;
 		const log = logger.withContext({ requestId, workflowId: event.instanceId });
@@ -715,6 +784,7 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 				"getHistory",
 				STEP_CONFIG.getHistory,
 				async () => {
+					if (resetConversation) return { history: [] };
 					return getHistoryStep(
 						this.env,
 						conversationKey,
@@ -748,6 +818,7 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 							log.withContext({ step: "streamGeminiAndEditDiscord" }),
 							config,
 							llmMetrics,
+							{ channel, resetConversation },
 						);
 					},
 				);
@@ -892,7 +963,7 @@ export class AnswerQuestionWorkflow extends WorkflowEntrypoint<
 					return sendDiscordResponseStep(
 						this.env,
 						token,
-						message,
+						resetConversation ? markReset(message) : message,
 						null,
 						log.withContext({ step: "sendErrorResponse" }),
 						userMessage,
