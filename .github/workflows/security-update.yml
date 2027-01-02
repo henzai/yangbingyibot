@@ -1,0 +1,138 @@
+name: Security Update
+
+# Dependabot アラートは Actions のトリガーにできないため、毎日 npm audit で検知する。
+on:
+  schedule:
+    - cron: "17 20 * * *" # 05:17 JST
+  workflow_dispatch:
+
+concurrency:
+  group: security-update
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  BRANCH: security/npm-audit
+  WORKER_URL: https://yangbingyibot.henzai.workers.dev/
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          check-latest: true
+
+      # npm ci を実行しないので、このジョブで依存パッケージのコードは動かない。
+      - name: Update vulnerable packages
+        id: update
+        run: node tools/security-update/update.ts "$RUNNER_TEMP"
+
+      # GITHUB_TOKEN で push / merge すると CI とデプロイが起動しないため PAT を使う。
+      - name: Open pull request
+        if: steps.update.outputs.changed == 'true'
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          set -euo pipefail
+          title="fix(deps): update vulnerable npm packages"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git commit -m "$title" -- package-lock.json
+          gh auth setup-git
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+
+          number=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --body-file "$RUNNER_TEMP/pr.md"
+          else
+            url=$(gh pr create --head "$BRANCH" --base main --title "$title" --body-file "$RUNNER_TEMP/pr.md")
+            number=${url##*/}
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for pull request checks
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.pr.outputs.sha }}
+        run: tools/security-update/wait-checks.sh "$SHA" test build typecheck lint test-guard
+
+      - name: Merge
+        if: steps.update.outputs.changed == 'true'
+        id: merge
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+          SHA: ${{ steps.pr.outputs.sha }}
+        run: |
+          set -euo pipefail
+          behind=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$SHA" --jq .behind_by)
+          if [ "$behind" != "0" ]; then
+            echo "::error::main moved while checks were running; the next run rebuilds the update."
+            exit 1
+          fi
+          gh pr merge "$NUMBER" --squash --match-head-commit "$SHA" --delete-branch
+          sha=$(gh pr view "$NUMBER" --json mergeCommit --jq '.mergeCommit.oid // empty')
+          [ -n "$sha" ] || { echo "::error::Pull request was not merged."; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Verify deployment
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.merge.outputs.sha }}
+        run: |
+          set -euo pipefail
+          tools/security-update/wait-checks.sh "$SHA" deploy
+          status=$(curl --silent --show-error --retry 5 --retry-all-errors --max-time 20 \
+            --output /dev/null --write-out '%{http_code}' "$WORKER_URL")
+          echo "Worker root returned $status"
+          [ "$status" = "200" ]
+
+      # GITHUB_TOKEN で作る Issue は Issue Triage を起動しない。
+      - name: Sync tracking issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          JOB_STATUS: ${{ job.status }}
+          REMAINING: ${{ steps.update.outputs.remaining }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          number=$(gh issue list --label security-update --state open --json number --jq '.[0].number // empty')
+          if [ "$JOB_STATUS" = "success" ] && [ "$REMAINING" = "0" ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "脆弱性はすべて解消しました。$RUN_URL"
+            fi
+            exit 0
+          fi
+
+          body="$RUNNER_TEMP/issue.md"
+          {
+            if [ "$JOB_STATUS" != "success" ]; then
+              printf '自動更新が失敗しました。実行ログと `%s` のPRを確認してください。\n\n' "$BRANCH"
+            fi
+            printf '## 自動で解消できない脆弱性\n'
+            cat "$RUNNER_TEMP/remaining.md" 2>/dev/null || echo "検出処理が完了していません。"
+            printf '\n最終実行: %s\n' "$RUN_URL"
+          } > "$body"
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file "$body"
+          else
+            gh label create security-update --color d93f0b --description "Automated security update" --force
+            gh issue create --title "[Security Update] 自動で解消できない脆弱性" --label security-update --body-file "$body"
+          fi

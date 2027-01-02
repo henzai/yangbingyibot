@@ -104,6 +104,19 @@ describe("index", () => {
 			expect(res.status).toBe(200);
 			expect(await res.text()).toBe("Hello Cloudflare Workers!");
 		});
+
+		it("reports the serving version for the deploy guard", async () => {
+			const res = await app.fetch(
+				new Request("http://localhost/"),
+				{
+					...mockEnv,
+					CF_VERSION_METADATA: { id: "version-1", tag: "", timestamp: "" },
+				},
+				mockExecutionCtx,
+			);
+
+			expect(res.headers.get("X-Worker-Version")).toBe("version-1");
+		});
 	});
 
 	describe("POST / PING", () => {

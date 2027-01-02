@@ -1,0 +1,43 @@
+name: Test Guard
+
+# Both events run this workflow and the guard from main, so a pull request
+# cannot change its own judge. Never check out or run the pull request's code
+# here; the guard only reads its Git objects. The result is a commit status.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [requested]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  evaluate:
+    if: >
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request') ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      github.event.comment.user.login == github.repository_owner &&
+      startsWith(github.event.comment.body, '/approve-test-change '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Evaluate and report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: tools/test-guard/report.sh

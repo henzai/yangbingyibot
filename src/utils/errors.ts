@@ -1,16 +1,8 @@
 export type ExternalService =
-	| "discord"
-	| "gemini"
-	| "llm"
-	| "sheets"
-	| "github";
+	"discord" | "gemini" | "llm" | "sheets" | "github";
 
 export type LlmErrorKind =
-	| "http"
-	| "transport"
-	| "timeout"
-	| "cancelled"
-	| "interrupted";
+	"http" | "transport" | "timeout" | "cancelled" | "interrupted";
 
 type ExternalServiceErrorOptions = {
 	service: ExternalService;

@@ -168,20 +168,20 @@ other.
 ## Pull requests and release verification
 
 - Create a draft pull request when the task has no existing pull request.
-- Monitor the PR checks for `test`, `build`, `typecheck`, and `lint`. Diagnose
+- Monitor the PR checks for `test`, `build`, `typecheck`, `lint`, and
+  `test-guard`. Diagnose
   failures, apply scoped fixes, rerun `npm run verify`, and push the fixes.
 - After all required checks pass, mark the pull request ready and summarize the
   changes, verification results, and remaining risks.
-- Obtain explicit user approval immediately before merging. Do not infer merge
-  approval from an earlier implementation request.
-- After approval, use squash merge unless the user requests another strategy.
-  Monitor the `main` CI run and its Cloudflare `deploy` job to completion.
+- Use squash merge unless the user requests another strategy. Monitor the
+  `main` CI run and its Cloudflare `deploy` job to completion.
 - After deployment, verify the Worker root endpoint returns HTTP 200, inspect
   Cloudflare logs for new startup or request errors, and, when an authenticated
   test channel is available, run one Discord `/ask` end-to-end check.
 - Confirm the next scheduled health check reports no KV, Gemini, or Google
   service-account failure. Ask before any production rollback or other
-  destructive recovery action.
+  destructive recovery action. The only exception is the automatic rollback
+  described in "Deploy guard".
 - Skip the post-deployment runtime checks above (root endpoint, Cloudflare
   logs, Discord `/ask`, and scheduled health check) when the merged diff
   touches no runtime files, because the redeployed Worker is identical.
@@ -190,3 +190,42 @@ other.
   as `*.md`, `docs/`, `.agents/`, or `.claude/` qualify. Still monitor the
   `main` CI run and its `deploy` job, and state in the summary that the checks
   were skipped and why.
+
+## Test guard
+
+- `npm test` fails when coverage of `src/` drops below the thresholds in
+  `vitest.config.mts`. Add tests instead of lowering the thresholds.
+- The `test-guard` check compares a pull request with `main`. It fails when a
+  test file has fewer tests or assertions, when tests are skipped, when code is
+  excluded from coverage, or when the files that define the checks change.
+- When it fails, restore the tests. If the reduction is intended, such as
+  removing a feature, explain it to the user in plain Japanese: which behavior
+  is no longer tested and why. Only after the user explicitly approves that
+  explanation, comment `/approve-test-change <head commit SHA>` on the pull
+  request from the repository owner's account. New commits need new approval.
+- The guard runs from `main`, so changes to it take effect after merging.
+- The guard does not notice an assertion that became less strict without
+  reducing the count. Point out such changes in the pull request description.
+
+## Deploy guard
+
+- The `deploy` job runs `tools/deploy-guard/deploy.ts`. It deploys, confirms
+  that the new version serves the root endpoint and rejects a forged Discord
+  signature, and otherwise rolls back to the previously active version. A
+  rollback fails the job and is reported in an Issue.
+- A rollback restores Worker code and bindings only. It does not restore KV
+  data, cron triggers, or Workflow registration, and `main` still contains the
+  faulty commit, so fix or revert it in a new pull request.
+- The guard does not check answer quality. The Discord `/ask` check still
+  covers that.
+
+## Automated security updates
+
+- `.github/workflows/security-update.yml` runs daily. It updates packages that
+  `npm audit` reports, within the `package.json` ranges, through a pull request
+  from `security/npm-audit`. It squash merges after `test`, `build`,
+  `typecheck`, `lint`, and `test-guard` all succeed, then checks the deployment and the
+  Worker root endpoint.
+- It reports failures and vulnerabilities it cannot fix in one Issue labeled
+  `security-update`, and closes that Issue when nothing remains. It does not
+  run Discord `/ask` or roll back production.

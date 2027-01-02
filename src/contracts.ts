@@ -40,6 +40,7 @@ export type Bindings = {
 	sushanshan_bot: KVNamespace;
 	ANSWER_QUESTION_WORKFLOW: Workflow<WorkflowParams>;
 	METRICS?: AnalyticsEngineDataset;
+	CF_VERSION_METADATA?: WorkerVersionMetadata;
 	GITHUB_TOKEN?: string;
 	GEMINI_MODEL?: string;
 	GEMINI_SUMMARY_MODEL?: string;

@@ -3,5 +3,5 @@
 	"compilerOptions": {
 		"types": ["node", "./worker-configuration.d.ts"]
 	},
-	"include": ["tools/llm-eval/**/*.ts", "vitest.eval.config.mts"]
+	"include": ["tools/**/*.ts", "vitest.eval.config.mts"]
 }
