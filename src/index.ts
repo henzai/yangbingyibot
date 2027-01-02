@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { loadConfig } from "./config";
 import type { Bindings, WorkflowParams } from "./contracts";
 import { buildQuestionModal } from "./discord/buttons";
+import { syncCommands } from "./discord/commandSync";
 import {
 	getInteractionType,
 	parseButtonAction,
@@ -181,5 +182,6 @@ export default {
 		const log = logger.withContext({ trigger: "scheduled" });
 		log.info("Cron health check started");
 		ctx.waitUntil(runHealthCheck(env, log));
+		ctx.waitUntil(syncCommands(env, log));
 	},
 };
